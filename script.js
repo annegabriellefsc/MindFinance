@@ -1147,6 +1147,15 @@ function shell(content) {
     }
   });
 
+  // No celular o menu abre por cima do conteúdo; tocar fora dele fecha.
+  document.querySelector('.logged-shell').addEventListener('click', () => {
+    if (window.innerWidth <= 680 && sidebar.classList.contains('is-expanded')) {
+      sidebar.classList.remove('is-expanded');
+      toggle.setAttribute('aria-expanded', 'false');
+      toggle.setAttribute('aria-label', 'Expandir menu de navegação');
+    }
+  });
+
   document.querySelectorAll('[data-page]').forEach((button) => {
     button.addEventListener('click', () => {
       state.page = button.dataset.page;

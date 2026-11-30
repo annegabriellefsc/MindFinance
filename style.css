@@ -2211,10 +2211,45 @@ html[data-theme="light"] .button.danger {
     grid-template-columns: 1fr;
   }
 }
+/* Celular: o conteúdo usa a largura toda. O menu fica só no botão de três barras
+   (no topo, junto do cabeçalho) e, quando aberto, aparece por cima do conteúdo como uma gaveta. */
 @media (max-width: 680px) {
+  .logged-shell,
   .app-sidebar.is-expanded + .logged-shell {
-    width: calc(100% - 214px);
-    margin-left: 214px;
+    width: 100%;
+    margin-left: 0;
+  }
+  .app-sidebar,
+  .app-sidebar:hover,
+  .app-sidebar:focus-within {
+    position: absolute; /* fechado: rola junto com a página, sem cobrir os cartões */
+    bottom: auto;
+    width: 60px;
+    height: 64px;
+  }
+  .app-sidebar.is-expanded {
+    position: fixed;
+    bottom: 0;
+    width: 230px;
+    height: auto;
+    background: var(--surface);
+    box-shadow: 12px 0 38px rgba(0,0,0,.35);
+  }
+  .main {
+    width: calc(100% - 24px);
+  }
+  /* Título em cima e botão ("Novo lançamento", "Nova meta"...) embaixo, sem espremer o botão */
+  .heading-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .heading-row > .button {
+    flex-shrink: 0;
+    padding: 10px 14px;
+    font-size: 12px; /* com o botão embaixo do título há espaço para o texto inteiro */
+  }
+  .heading-row > .button::first-letter {
+    font-size: inherit;
   }
 }
 
