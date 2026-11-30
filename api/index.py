@@ -1,11 +1,13 @@
 # Ponto de entrada no Vercel.
-# O Vercel procura, dentro da pasta api/, uma classe chamada "handler" no formato
-# BaseHTTPRequestHandler. A nossa classe Handler do app.py já segue esse formato,
-# então só reaproveitamos ela aqui. Todas as rotas /api/... chegam nesta função
-# (veja o vercel.json); os arquivos do site (HTML, CSS, JS, imagens) o Vercel entrega sozinho.
+# O Vercel procura, neste arquivo, uma variável chamada "app" no formato WSGI.
+# A função app do app.py monta o pedido e usa a mesma classe Handler do servidor local.
+# Todas as rotas /api/... chegam aqui (veja o vercel.json); as páginas do site
+# (HTML, CSS, JS e imagens) o Vercel entrega sozinho.
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app import Handler as handler  # noqa: E402,F401
+import app as mindfinance  # noqa: E402
+
+app = mindfinance.app
