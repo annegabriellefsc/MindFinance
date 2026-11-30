@@ -448,9 +448,51 @@ def mentions(text, *terms):
     return False
 
 
-def is_greeting(text):
-    normalized = normalized_text(text)
-    return normalized in {"oi", "ola", "bom dia", "boa tarde", "boa noite", "ajuda", "help"} or normalized.startswith("o que voce faz")
+# ---------- Conversa simples (cumprimentos, agradecimentos, despedidas) ----------
+GREETING_WORDS = {"oi", "oii", "oie", "oiee", "ola", "opa", "eai", "e", "ai", "hey", "hello", "salve",
+                  "bom", "boa", "dia", "tarde", "noite"}
+COURTESY_WORDS = {"mindi", "tudo", "bem", "bom", "como", "vai", "voce", "esta", "ta", "td", "blz", "beleza", "e", "com"}
+THANKS_WORDS = {"obrigado", "obrigada", "obg", "brigado", "brigada", "valeu", "vlw", "agradeco", "muito"}
+BYE_WORDS = {"tchau", "tchauzinho", "ate", "mais", "logo", "amanha", "flw", "falou", "adeus"}
+HELP_PHRASES = ("quem e voce", "quem e vc", "o que voce faz", "o que vc faz", "o que voce sabe fazer",
+                "como voce pode me ajudar", "ajuda", "help", "me ajuda")
+
+
+def small_talk(question, first_name=None):
+    """Responde mensagens curtas de conversa (oi, obrigada, tchau...).
+    Retorna None quando a mensagem tem uma pergunta de verdade, para as outras funções responderem."""
+    text = normalized_text(question)
+    words = set(text.split())
+    if not words:
+        return None
+    hello = f"Oi, {first_name}!" if first_name else "Oi!"
+    if text.startswith("bom dia"):
+        hello = f"Bom dia, {first_name}!" if first_name else "Bom dia!"
+    elif text.startswith("boa tarde"):
+        hello = f"Boa tarde, {first_name}!" if first_name else "Boa tarde!"
+    elif text.startswith("boa noite"):
+        hello = f"Boa noite, {first_name}!" if first_name else "Boa noite!"
+
+    if first_name:
+        intro = ("Eu sou a Mindi, a assistente do MindFinance. Posso tirar dúvidas sobre o site, resumir seus gastos "
+                 "e metas e registrar despesas ou receitas para você. É só me dizer do que precisa. 😊")
+    else:
+        intro = ("Eu sou a Mindi, a assistente do MindFinance. Posso explicar como o site funciona e dar dicas sobre "
+                 "orçamento, gastos e metas. Para eu consultar seus próprios dados, é só entrar na sua conta. 😊")
+
+    # A mensagem só tem palavras de cumprimento/cortesia? (ex.: "oi", "olá mindi, tudo bem?")
+    if words & GREETING_WORDS and words <= GREETING_WORDS | COURTESY_WORDS:
+        doing_well = " Tudo bem por aqui, obrigada por perguntar!" if words & {"tudo", "como", "beleza", "blz"} else ""
+        return f"{hello}{doing_well} {intro}"
+    if words <= COURTESY_WORDS and words & {"tudo", "como", "beleza", "blz"}:
+        return f"Tudo bem por aqui, obrigada por perguntar! {intro}"
+    if words & THANKS_WORDS and words <= THANKS_WORDS | COURTESY_WORDS | {"ajuda", "pela", "por"}:
+        return "De nada! Fico feliz em ajudar. Se precisar de mais alguma coisa, é só chamar. 💜"
+    if words & BYE_WORDS and words <= BYE_WORDS | COURTESY_WORDS | THANKS_WORDS:
+        return "Até mais! Quando precisar, é só me chamar por aqui. 👋"
+    if any(text == phrase or text.startswith(phrase + " ") for phrase in HELP_PHRASES):
+        return f"{hello} {intro}"
+    return None
 
 
 def site_help_answer(question):
@@ -539,11 +581,6 @@ def site_help_answer(question):
 
 def public_assistant_answer(question):
     text = normalized_text(question)
-    if is_greeting(text):
-        return (
-            "Oi! Eu sou a Mindi. Posso explicar como o MindFinance funciona e dar ideias para organizar "
-            "o orçamento, reduzir gastos, lidar com dívidas ou planejar metas. O que você gostaria de saber?"
-        )
     if mentions(text, "mindfinance", "site", "cadastro", "criar conta", "entrar na conta", "fazer login", "senha", "tema", "grafico", "lancamento", "registrar despesa", "como funciona"):
         return (
             "O MindFinance ajuda a registrar salário, despesas fixas, gastos do dia a dia, "
@@ -667,12 +704,6 @@ def personal_assistant_answer(question, user, transactions, goals):
         by_category[item["category"]] = by_category.get(item["category"], 0) + float(item["amount"])
     top_category = max(by_category.items(), key=lambda item: item[1], default=None)
     first_name = user["name"].split()[0]
-
-    if is_greeting(text):
-        return (
-            f"Oi, {first_name}! Posso resumir seu mês, conferir uma categoria, verificar despesas fixas, "
-            "renda extra ou metas. Experimente perguntar “quanto gastei no mercado?” ou “como está minha meta de viagem?”."
-        )
 
     if mentions(text, "meta", "metas", "objetivo", "objetivos", "viagem", "viagens", "prazo", "guardado", "quanto falta", "quanto preciso guardar", "progresso"):
         if not goals:
@@ -1077,6 +1108,20 @@ class Handler(BaseHTTPRequestHandler):
         question = str(data.get("question", "")).strip()[:240]
         if not question:
             return self.send_json({"error": "Escreva uma pergunta para a Mindi."}, 400)
+
+        # 0) Conversa simples: oi, obrigada, tchau... (com o primeiro nome, se a pessoa estiver logada)
+        first_name = None
+        if data.get("requires_account"):
+            uid = self.user_id()
+            if uid is not None:
+                with connect() as db:
+                    row = db.execute("SELECT name, email FROM users WHERE id=?", (uid,)).fetchone()
+                if row:
+                    # Na demonstração o nome é "Conta Demonstração"; "Oi, Conta!" ficaria estranho.
+                    first_name = "visitante" if row["email"] == "demo@mindfinance.app" else row["name"].split()[0]
+        chat = small_talk(question, first_name)
+        if chat:
+            return self.send_json({"answer": chat})
 
         # 1) Pedidos de ação ("registra uma despesa de 50 no mercado").
         action = assistant_action(question)
