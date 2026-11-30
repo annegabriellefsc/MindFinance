@@ -562,6 +562,16 @@ a {
 .auth-card form>.button {
   margin-top: 4px
 }
+/* Etapa escondida do "Esqueci minha senha" */
+.auth-card form[hidden] {
+  display: none;
+}
+/* Link "Esqueci minha senha" abaixo do campo de senha */
+.forgot-link {
+  display: block;
+  margin: 6px 0 0 auto;
+  font-size: 12px;
+}
 .auth-error {
   font-size: 10px;
   color: #ff9aa8;

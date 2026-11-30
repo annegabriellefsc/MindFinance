@@ -543,6 +543,7 @@ function authPage(mode = 'welcome') {
               <div class="field">
                 <label for="password">Senha</label>
                 <input id="password" type="password" name="password" placeholder="${passwordPlaceholder}" autocomplete="${passwordAutocomplete}" required>
+                ${isRegister ? '' : '<button class="text-button forgot-link" id="forgot-password" type="button">Esqueci minha senha</button>'}
               </div>
               <div class="auth-error" id="auth-error"></div>
               <button class="button full" type="submit">${submitLabel} <span>→</span></button>
@@ -585,6 +586,9 @@ function authPage(mode = 'welcome') {
     authPage(isRegister ? 'login' : 'register');
   });
   document.querySelector('#demo-login')?.addEventListener('click', demoLogin);
+  document.querySelector('#forgot-password')?.addEventListener('click', () => {
+    forgotPage(document.querySelector('#email')?.value || '');
+  });
 
   const form = document.querySelector('#auth-form');
   form?.addEventListener('submit', async (event) => {
@@ -718,6 +722,124 @@ function codePage(email, password, message) {
     } catch (error) {
       if (error.data?.verify) document.querySelector('#code-info').textContent = error.message;
       else errorMessage.textContent = error.message;
+    }
+  });
+}
+
+// "Esqueci minha senha" em duas etapas na mesma tela:
+// 1) informa o e-mail e recebe um código; 2) digita o código e a nova senha.
+function forgotPage(initialEmail = '') {
+  app.innerHTML = `
+    <main class="auth-page">
+      <header class="site-header auth-header">
+        ${brand()}
+        <div class="auth-header-actions">
+          ${publicThemeControl()}
+          <button class="button ghost" id="go-back" type="button">← Entrar</button>
+        </div>
+      </header>
+      <section class="auth-stage">
+        <div class="auth-side-copy">
+          <div class="eyebrow"><i></i> ACONTECE COM TODO MUNDO</div>
+          <h1>Vamos criar uma<br><span>senha nova.</span></h1>
+          <p>Enviamos um código para o seu e-mail para confirmar que a conta é sua.</p>
+          <div class="auth-benefit"><span>✓</span> Seus dados continuam salvos</div>
+          <div class="auth-benefit"><span>✓</span> O código vale por 15 minutos</div>
+        </div>
+        <section class="auth-card">
+          <span class="auth-kicker">RECUPERAR ACESSO</span>
+          <h2>Esqueci minha senha</h2>
+          <p id="forgot-info">Informe o e-mail da sua conta para receber um código.</p>
+          <form id="forgot-email-form" novalidate>
+            <div class="field">
+              <label for="forgot-email">E-mail</label>
+              <input id="forgot-email" type="email" placeholder="voce@email.com" autocomplete="email" value="${esc(initialEmail)}" required>
+            </div>
+            <button class="button full" type="submit">Enviar código <span>→</span></button>
+          </form>
+          <form id="forgot-reset-form" novalidate hidden>
+            <div class="field">
+              <label for="forgot-code">Código de 6 dígitos</label>
+              <input id="forgot-code" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="one-time-code">
+            </div>
+            <div class="field">
+              <label for="forgot-password-new">Nova senha</label>
+              <input id="forgot-password-new" type="password" placeholder="Pelo menos 6 caracteres" autocomplete="new-password">
+            </div>
+            <button class="button full" type="submit">Salvar nova senha e entrar <span>→</span></button>
+            <p class="auth-swap">Não recebeu? <button class="text-button" id="forgot-resend" type="button">Enviar outro código</button></p>
+          </form>
+          <div class="auth-error" id="auth-error"></div>
+        </section>
+      </section>
+    </main>`;
+
+  document.querySelectorAll('[data-public-theme]').forEach((button) => {
+    button.addEventListener('click', () => setPublicTheme(button.dataset.publicTheme));
+  });
+  document.querySelector('#go-back').addEventListener('click', () => authPage('login'));
+  bindBrandHome();
+
+  const emailForm = document.querySelector('#forgot-email-form');
+  const resetForm = document.querySelector('#forgot-reset-form');
+  const emailInput = document.querySelector('#forgot-email');
+  const codeInput = document.querySelector('#forgot-code');
+  const passwordInput = document.querySelector('#forgot-password-new');
+  const info = document.querySelector('#forgot-info');
+  const errorMessage = document.querySelector('#auth-error');
+  let email = '';
+  emailInput.focus();
+  codeInput.addEventListener('input', () => {
+    codeInput.value = codeInput.value.replace(/\D/g, '').slice(0, 6);
+  });
+
+  async function requestCode() {
+    errorMessage.textContent = '';
+    email = emailInput.value.trim().toLowerCase();
+    if (!email.includes('@')) {
+      errorMessage.textContent = 'Informe um e-mail válido.';
+      return;
+    }
+    try {
+      const result = await api('/api/forgot-password', { method: 'POST', body: JSON.stringify({ email }) });
+      info.textContent = result.message;
+      emailForm.hidden = true;   // passa para a 2ª etapa
+      resetForm.hidden = false;
+      codeInput.focus();
+    } catch (error) {
+      errorMessage.textContent = error.message;
+    }
+  }
+
+  emailForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    requestCode();
+  });
+  document.querySelector('#forgot-resend').addEventListener('click', requestCode);
+
+  resetForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    errorMessage.textContent = '';
+    if (codeInput.value.length !== 6) {
+      errorMessage.textContent = 'O código tem 6 dígitos.';
+      return;
+    }
+    if (passwordInput.value.length < 6) {
+      errorMessage.textContent = 'A nova senha precisa ter pelo menos 6 caracteres.';
+      return;
+    }
+    const submit = resetForm.querySelector('[type="submit"]');
+    submit.disabled = true;
+    try {
+      await api('/api/reset-password', {
+        method: 'POST',
+        body: JSON.stringify({ email, code: codeInput.value, password: passwordInput.value })
+      });
+      notify('Senha alterada. Bem-vindo(a) de volta!');
+      await loadApp();
+    } catch (error) {
+      errorMessage.textContent = error.message;
+      submit.disabled = false;
     }
   });
 }

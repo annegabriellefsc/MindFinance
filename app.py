@@ -155,8 +155,9 @@ def send_email(to_address, subject, text):
         smtp.send_message(message)
 
 
-def send_verification_code(db, user):
+def send_verification_code(db, user, reset=False):
     """Gera um código de 6 dígitos, salva o hash no banco e envia para o e-mail da conta.
+    reset=True muda o texto do e-mail para recuperação de senha.
     Retorna False se um código acabou de ser enviado (para evitar spam)."""
     now = int(time.time())
     sent_at = (user.get("verify_expires") or 0) - CODE_MINUTES * 60
@@ -165,13 +166,30 @@ def send_verification_code(db, user):
     code = f"{secrets.randbelow(1_000_000):06d}"
     db.execute("UPDATE users SET verify_code=?, verify_expires=?, verify_attempts=0 WHERE id=?",
                (code_hash(code), now + CODE_MINUTES * 60, user["id"]))
-    send_email(
-        user["email"],
-        "MindFinance - seu código de confirmação",
-        f"Olá, {user['name']}!\n\nSeu código de confirmação do MindFinance é: {code}\n\n"
-        f"Ele vale por {CODE_MINUTES} minutos. Se você não criou uma conta, ignore este e-mail.",
-    )
+    if reset:
+        subject = "MindFinance - código para criar uma nova senha"
+        text = (f"Olá, {user['name']}!\n\nSeu código para criar uma nova senha no MindFinance é: {code}\n\n"
+                f"Ele vale por {CODE_MINUTES} minutos. Se você não pediu para trocar a senha, ignore este e-mail; "
+                "sua senha atual continua valendo.")
+    else:
+        subject = "MindFinance - seu código de confirmação"
+        text = (f"Olá, {user['name']}!\n\nSeu código de confirmação do MindFinance é: {code}\n\n"
+                f"Ele vale por {CODE_MINUTES} minutos. Se você não criou uma conta, ignore este e-mail.")
+    send_email(user["email"], subject, text)
     return True
+
+
+def check_code(db, user, code):
+    """Confere o código digitado. Retorna uma mensagem de erro, ou None se estiver certo."""
+    if not user or not user["verify_code"]:
+        return "Não há código pendente para este e-mail. Peça um novo código."
+    if user["verify_attempts"] >= CODE_MAX_ATTEMPTS or user["verify_expires"] < time.time():
+        return "Este código expirou ou teve tentativas demais. Peça um novo código."
+    if not hmac.compare_digest(code_hash(code), user["verify_code"]):
+        db.execute("UPDATE users SET verify_attempts=verify_attempts+1 WHERE id=?", (user["id"],))
+        left = CODE_MAX_ATTEMPTS - user["verify_attempts"] - 1
+        return f"Código incorreto. Tentativas restantes: {left}."
+    return None
 
 
 class DatabaseConnection:
@@ -976,17 +994,47 @@ class Handler(BaseHTTPRequestHandler):
             code = re.sub(r"\D", "", str(data.get("code", "")))
             with connect() as db:
                 user = db.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
-                if not user or user["email_verified"] or not user["verify_code"]:
+                if not user or user["email_verified"]:
                     return self.send_json({"error": "Não há confirmação pendente para este e-mail. Tente entrar na conta."}, 400)
-                if user["verify_attempts"] >= CODE_MAX_ATTEMPTS or user["verify_expires"] < time.time():
-                    return self.send_json({"error": "Este código expirou ou teve tentativas demais. Clique em Reenviar código."}, 400)
-                if not hmac.compare_digest(code_hash(code), user["verify_code"]):
-                    db.execute("UPDATE users SET verify_attempts=verify_attempts+1 WHERE id=?", (user["id"],))
-                    left = CODE_MAX_ATTEMPTS - user["verify_attempts"] - 1
-                    return self.send_json({"error": f"Código incorreto. Tentativas restantes: {left}."}, 400)
+                error = check_code(db, user, code)
+                if error:
+                    return self.send_json({"error": error}, 400)
                 db.execute("UPDATE users SET email_verified=1, verify_code=NULL, verify_expires=NULL, verify_attempts=0 WHERE id=?",
                            (user["id"],))
             # E-mail confirmado: já entra na conta.
+            return self.send_json({"ok": True}, headers={"Set-Cookie": self.set_session(user["id"])})
+        if path == "/api/forgot-password":
+            # 1ª etapa do "Esqueci minha senha": envia um código para o e-mail.
+            email = str(data.get("email", "")).strip().lower()
+            # A resposta é sempre a mesma, exista ou não a conta, para ninguém descobrir quais e-mails estão cadastrados.
+            message = f"Se {email} estiver cadastrado, enviamos um código de 6 dígitos. Confira também o spam."
+            with connect() as db:
+                user = db.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
+            if user and email != "demo@mindfinance.app":  # a senha da demonstração não pode ser trocada
+                try:
+                    with connect() as db:
+                        send_verification_code(db, user, reset=True)
+                except (OSError, smtplib.SMTPException) as error:
+                    print(f"Não foi possível enviar o e-mail: {error}")
+                    return self.send_json({"error": "Não conseguimos enviar o e-mail agora. Tente novamente em instantes."}, 503)
+            return self.send_json({"ok": True, "message": message})
+        if path == "/api/reset-password":
+            # 2ª etapa: confere o código e grava a senha nova.
+            email = str(data.get("email", "")).strip().lower()
+            code = re.sub(r"\D", "", str(data.get("code", "")))
+            password = str(data.get("password", ""))
+            if len(password) < 6:
+                return self.send_json({"error": "A nova senha precisa ter pelo menos 6 caracteres."}, 400)
+            with connect() as db:
+                user = db.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
+                error = check_code(db, user, code)
+                if error:
+                    return self.send_json({"error": error}, 400)
+                # Grava o hash da nova senha. O código também prova que o e-mail é da pessoa, então ele fica confirmado.
+                # session_version+1 encerra o login em outros aparelhos que usavam a senha antiga.
+                db.execute("UPDATE users SET password=?, email_verified=1, verify_code=NULL, verify_expires=NULL, "
+                           "verify_attempts=0, session_version=session_version+1 WHERE id=?",
+                           (password_hash(password), user["id"]))
             return self.send_json({"ok": True}, headers={"Set-Cookie": self.set_session(user["id"])})
         if path == "/api/logout":
             uid = self.user_id()

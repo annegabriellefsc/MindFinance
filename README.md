@@ -49,6 +49,15 @@ Ao criar uma conta, o servidor envia um código de 6 dígitos para o e-mail info
 - **Modo de teste:** se `SMTP_USER` estiver vazio ou não existir, o código aparece na janela do servidor, sem enviar e-mail.
 - Contas que já existiam antes dessa função e a conta de demonstração já são consideradas confirmadas.
 
+## Esqueci minha senha
+
+Na tela **Entrar**, o link **Esqueci minha senha** abre a recuperação em duas etapas:
+
+1. A pessoa informa o e-mail e recebe um código de 6 dígitos (o mesmo sistema da confirmação de cadastro).
+2. Digita o código e a nova senha. A senha é trocada, a pessoa já entra na conta e os logins abertos em outros aparelhos são encerrados.
+
+A resposta da primeira etapa é sempre a mesma, exista ou não a conta, para não revelar quais e-mails estão cadastrados. A senha da conta de demonstração não pode ser trocada.
+
 ## Hospedagem (Vercel + Aiven)
 
 O site publicado usa dois serviços gratuitos:
@@ -81,6 +90,7 @@ As tabelas e a conta de demonstração são criadas sozinhas no primeiro acesso.
 | `GET /api/dashboard` | Busca lançamentos e metas para montar o painel e os filtros por data. |
 | `POST /api/register` e `POST /api/login` | Cadastra ou autentica uma conta (pede o código se o e-mail não foi confirmado). |
 | `POST /api/verify-email` | Confere o código enviado por e-mail e abre a sessão. |
+| `POST /api/forgot-password` e `POST /api/reset-password` | Envia o código de recuperação e grava a nova senha. |
 | `POST /api/transactions` e `POST /api/goals` | Salva um lançamento ou uma meta. |
 | `PATCH /api/transactions/{id}` | Corrige um lançamento da conta autenticada. |
 | `PATCH /api/goals/{id}` | Atualiza uma meta da conta autenticada. |
