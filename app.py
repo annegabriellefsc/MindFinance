@@ -51,7 +51,8 @@ class config:
     SMTP_FROM = setting("SMTP_FROM")
 
 
-ON_VERCEL = bool(os.environ.get("VERCEL"))  # o Vercel cria essa variável automaticamente
+# O Vercel cria algumas dessas variáveis automaticamente; qualquer uma indica que estamos lá.
+ON_VERCEL = any(os.environ.get(name) for name in ("VERCEL", "VERCEL_ENV", "VERCEL_REGION", "AWS_LAMBDA_FUNCTION_NAME"))
 # Na internet (HTTPS) o cookie de login só deve trafegar por conexão segura.
 COOKIE_FLAGS = "Path=/; HttpOnly; SameSite=Lax" + ("; Secure" if ON_VERCEL else "")
 
@@ -100,12 +101,18 @@ if os.environ.get("MINDFINANCE_SECRET"):
 elif ON_VERCEL:
     SECRET = b""  # sem a variável, nenhuma rota da API funciona (veja run_safely)
 else:
-    DATA.mkdir(exist_ok=True)
-    if SECRET_FILE.exists():
-        SECRET = SECRET_FILE.read_bytes()
-    else:
-        SECRET = secrets.token_bytes(32)
-        SECRET_FILE.write_bytes(SECRET)
+    try:
+        DATA.mkdir(exist_ok=True)
+        if SECRET_FILE.exists():
+            SECRET = SECRET_FILE.read_bytes()
+        else:
+            SECRET = secrets.token_bytes(32)
+            SECRET_FILE.write_bytes(SECRET)
+    except OSError:
+        # Disco somente leitura (hospedagem sem a variável MINDFINANCE_SECRET): avisa em vez de quebrar.
+        SECRET = b""
+        ON_VERCEL = True
+        MISSING_SETTINGS = [name for name in REQUIRED_ON_VERCEL if not os.environ.get(name)]
 
 
 def password_hash(password: str, salt: bytes | None = None) -> str:
