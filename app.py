@@ -23,7 +23,36 @@ from urllib.parse import unquote, urlparse
 import mysql.connector
 from mysql.connector import IntegrityError
 
-import config
+# ---------- Configurações ----------
+# No computador, os dados vêm do config.py.
+# Na hospedagem (Vercel) não existe config.py: os dados vêm das "variáveis de ambiente",
+# cadastradas no painel do Vercel. Assim nenhuma senha fica no GitHub.
+try:
+    import config as local_config
+except ImportError:
+    local_config = None
+
+
+def setting(name, default=""):
+    return os.environ.get(name) or getattr(local_config, name, default)
+
+
+class config:
+    MYSQL_HOST = setting("MYSQL_HOST", "localhost")
+    MYSQL_PORT = int(setting("MYSQL_PORT", 3306))
+    MYSQL_USER = setting("MYSQL_USER")
+    MYSQL_PASSWORD = setting("MYSQL_PASSWORD")
+    MYSQL_DATABASE = setting("MYSQL_DATABASE", "mindfinance")
+    SMTP_HOST = setting("SMTP_HOST", "smtp.gmail.com")
+    SMTP_PORT = int(setting("SMTP_PORT", 587))
+    SMTP_USER = setting("SMTP_USER")
+    SMTP_PASSWORD = setting("SMTP_PASSWORD")
+    SMTP_FROM = setting("SMTP_FROM")
+
+
+ON_VERCEL = bool(os.environ.get("VERCEL"))  # o Vercel cria essa variável automaticamente
+# Na internet (HTTPS) o cookie de login só deve trafegar por conexão segura.
+COOKIE_FLAGS = "Path=/; HttpOnly; SameSite=Lax" + ("; Secure" if ON_VERCEL else "")
 
 BASE = Path(__file__).resolve().parent
 DATA = BASE / "dados"
@@ -58,12 +87,20 @@ def read_amount(value):
         return None
     return round(amount, 2)
 
-DATA.mkdir(exist_ok=True)
-if SECRET_FILE.exists():
-    SECRET = SECRET_FILE.read_bytes()
+# Chave que assina os cookies de login.
+# Na hospedagem ela vem da variável MINDFINANCE_SECRET (lá não dá para gravar arquivos).
+# No computador ela fica salva em dados/.secret.
+if os.environ.get("MINDFINANCE_SECRET"):
+    SECRET = os.environ["MINDFINANCE_SECRET"].encode()
+elif ON_VERCEL:
+    raise RuntimeError("Cadastre a variável MINDFINANCE_SECRET no painel do Vercel.")
 else:
-    SECRET = secrets.token_bytes(32)
-    SECRET_FILE.write_bytes(SECRET)
+    DATA.mkdir(exist_ok=True)
+    if SECRET_FILE.exists():
+        SECRET = SECRET_FILE.read_bytes()
+    else:
+        SECRET = secrets.token_bytes(32)
+        SECRET_FILE.write_bytes(SECRET)
 
 
 def password_hash(password: str, salt: bytes | None = None) -> str:
@@ -250,7 +287,7 @@ def reset_demo(db, uid: int):
                (uid, "Reserva de emergência", 10000, 6200, (today + timedelta(days=365)).isoformat()))
 
 
-def init_db():
+def init_db(reset_demo_data=True):
     create_database()
     tables = [
         """CREATE TABLE IF NOT EXISTS users (
@@ -322,7 +359,21 @@ def init_db():
             uid = demo["id"]
         # A demonstração nunca pede código.
         db.execute("UPDATE users SET email_verified=1 WHERE id=?", (uid,))
-        reset_demo(db, uid)
+        # Restaura os dados de exemplo quando a demo é criada ou quando o servidor local inicia.
+        # No Vercel o código "liga" várias vezes ao dia, então lá a demo só volta ao padrão no logout.
+        if not demo or reset_demo_data:
+            reset_demo(db, uid)
+
+
+_db_ready = False
+
+
+def ensure_db():
+    """Prepara o banco uma vez por processo (no Vercel, na primeira requisição)."""
+    global _db_ready
+    if not _db_ready:
+        init_db(reset_demo_data=False)
+        _db_ready = True
 
 
 def json_value(value):
@@ -766,7 +817,7 @@ class Handler(BaseHTTPRequestHandler):
         version = str(row["session_version"] if row else 0)
         message = f"{uid}.{expiry}.{version}"
         signature = hmac.new(SECRET, message.encode(), hashlib.sha256).hexdigest()
-        return f"mf_session={message}.{signature}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000"
+        return f"mf_session={message}.{signature}; {COOKIE_FLAGS}; Max-Age=2592000"
 
     def send_code_for(self, uid):
         """Envia o código de confirmação. Retorna "sent", "wait" (enviado há pouco) ou "failed"."""
@@ -805,6 +856,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def run_safely(self, handler):
         try:
+            ensure_db()  # no computador já foi feito ao iniciar; no Vercel acontece no 1º acesso
             handler()
         except Exception as error:
             print(f"Erro ao atender {self.command} {self.path}: {error}")
@@ -916,7 +968,7 @@ class Handler(BaseHTTPRequestHandler):
                     if row and row["email"] == "demo@mindfinance.app":
                         reset_demo(db, uid)
                     db.execute("UPDATE users SET session_version=session_version+1 WHERE id=?", (uid,))
-            return self.send_json({"ok": True}, headers={"Set-Cookie": "mf_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"})
+            return self.send_json({"ok": True}, headers={"Set-Cookie": f"mf_session=; {COOKIE_FLAGS}; Max-Age=0"})
         uid = self.require_user()
         if uid is None:
             return
@@ -1051,6 +1103,7 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     try:
         init_db()
+        _db_ready = True
     except mysql.connector.Error as error:
         print("Não foi possível conectar ao MySQL. Confira o usuário e a senha em config.py e verifique se o serviço MySQL está iniciado.")
         print(f"Detalhe: {error}")

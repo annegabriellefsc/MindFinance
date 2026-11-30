@@ -49,6 +49,23 @@ Ao criar uma conta, o servidor envia um código de 6 dígitos para o e-mail info
 - **Modo de teste:** se `SMTP_USER` estiver vazio ou não existir, o código aparece na janela do servidor, sem enviar e-mail.
 - Contas que já existiam antes dessa função e a conta de demonstração já são consideradas confirmadas.
 
+## Hospedagem (Vercel + Aiven)
+
+O site publicado usa dois serviços gratuitos:
+
+- **Vercel** entrega os arquivos do site e roda o `app.py` como "função". `api/index.py` é o ponto de entrada e o `vercel.json` manda todas as rotas `/api/...` para ele.
+- **Aiven** guarda o banco MySQL, porque o Vercel não tem MySQL.
+
+Na hospedagem não existe `config.py`. As configurações ficam em **variáveis de ambiente** no painel do Vercel (*Settings → Environment Variables*):
+
+| Variável | O que é |
+| --- | --- |
+| `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_DATABASE` | Dados de conexão do MySQL no Aiven. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` | E-mail que envia o código de confirmação. |
+| `MINDFINANCE_SECRET` | Texto aleatório e longo que assina os logins. |
+
+As tabelas e a conta de demonstração são criadas sozinhas no primeiro acesso. Cada alteração enviada ao GitHub é publicada automaticamente pelo Vercel.
+
 ## Como as partes se conectam
 
 1. O navegador abre `index.html` e carrega o `style.css` e o `script.js`.

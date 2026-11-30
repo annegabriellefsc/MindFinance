@@ -7,3 +7,6 @@ dados/
 # Arquivos gerados pelo Python
 __pycache__/
 *.py[cod]
+
+# Cópia do banco exportada do MySQL (tem dados dos usuários)
+banco_mindfinance.sql
