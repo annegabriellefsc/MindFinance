@@ -630,7 +630,7 @@ ACTION_WORDS = ("coloca", "coloque", "adiciona", "adicione", "registra", "regist
                 "recebi", "ganhei", "guardei", "depositei")
 # Palavras de pergunta: "como adiciono uma despesa?" é dúvida sobre o site, não um pedido.
 QUESTION_WORDS = ("como", "onde", "qual", "quais", "quanto", "posso", "consigo", "da pra", "e possivel")
-INCOME_WORDS = ("receita", "recebi", "ganhei", "renda", "salario", "freelance", "extra", "bico")
+INCOME_WORDS = ("receita", "recebi", "ganhei", "renda", "salario", "freelance", "freela", "extra", "bico")
 
 
 def assistant_action(question):
@@ -643,12 +643,49 @@ def assistant_action(question):
     return "entry"
 
 
+# Datas escritas na frase: "11/11", "11/11/2026", "dia 11" ou "dia 11/11".
+DATE_PATTERN = re.compile(r"\b(?:dia\s+)?(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?\b|\bdia\s+(\d{1,2})\b", re.IGNORECASE)
+
+
+def parse_date(question):
+    """Descobre a data do lançamento na frase. Sem data, usa hoje."""
+    today = date.today()
+    text = normalized_text(question)
+    if mentions(text, "anteontem"):
+        return today - timedelta(days=2)
+    if mentions(text, "ontem"):
+        return today - timedelta(days=1)
+    match = DATE_PATTERN.search(question)
+    if not match:
+        return today
+    day_text, month_text, year_text, only_day = match.groups()
+    try:
+        if only_day:  # "dia 11" = dia 11 do mês atual
+            found = today.replace(day=int(only_day))
+        else:
+            year = int(year_text) if year_text else today.year
+            if year < 100:
+                year += 2000  # "11/11/26" -> 2026
+            found = date(year, int(month_text), int(day_text))
+        # Sem ano escrito e a data ainda não chegou (ex.: "28/12" em novembro): é do ano passado.
+        if found > today and not year_text and not only_day:
+            found = found.replace(year=found.year - 1)
+    except ValueError:
+        return None  # data impossível, como 31/02
+    return found
+
+
 def parse_brl(question):
-    """Encontra o primeiro valor em reais na frase: 50, 50,90, 1.200 ou R$ 1.200,00."""
-    match = re.search(r"\d[\d.,]*", question)
+    """Encontra o valor em reais na frase: 50, 50,90, 1.200 ou R$ 1.200,00.
+    As datas são retiradas antes, para "dia 11/11" não virar R$ 11,00."""
+    text = DATE_PATTERN.sub(" ", question)
+    # Prefere o número que vem junto de "R$" ou de "reais".
+    match = (re.search(r"r\$\s*(\d[\d.,]*)", text, re.IGNORECASE)
+             or re.search(r"(\d[\d.,]*)\s*(?:reais|real|conto)", text, re.IGNORECASE)
+             or re.search(r"(\d[\d.,]*)", text))
     if not match:
         return None
-    raw = match.group().rstrip(".,")
+    raw = match.group(1).rstrip(".,")
     if "," in raw:
         raw = raw.replace(".", "").replace(",", ".")
     elif re.fullmatch(r"\d{1,3}(\.\d{3})+", raw):
@@ -662,12 +699,14 @@ def draft_transaction(question):
     if not amount:
         return None
     text = normalized_text(question)
-    happened = date.today() - timedelta(days=1) if mentions(text, "ontem") else date.today()
+    happened = parse_date(question)
+    if happened is None:
+        return None
     if mentions(text, *INCOME_WORDS):
         kind = "income"
         if mentions(text, "salario"):
             category = "Salário"
-        elif mentions(text, "extra", "freelance", "bico"):
+        elif mentions(text, "extra", "freelance", "freela", "bico"):
             category = "Extra"
         else:
             category = "Outros"
@@ -683,9 +722,11 @@ def draft_transaction(question):
 def draft_message(draft):
     kind = "uma despesa" if draft["kind"] == "expense" else "uma receita"
     day = date.fromisoformat(draft["happened_on"])
-    when = "hoje" if day == date.today() else "ontem"
+    names = {date.today(): "hoje", date.today() - timedelta(days=1): "ontem",
+             date.today() - timedelta(days=2): "anteontem"}
+    when = f"de {names[day]} ({day.strftime('%d/%m/%Y')})" if day in names else f"de {day.strftime('%d/%m/%Y')}"
     return (f"Vou registrar {kind} de {format_brl(draft['amount'])} na categoria {draft['category']}, "
-            f"com data de {when} ({day.strftime('%d/%m/%Y')}). Confirma?")
+            f"com data {when}. Confirma?")
 
 
 def personal_assistant_answer(question, user, transactions, goals):
@@ -1133,6 +1174,8 @@ class Handler(BaseHTTPRequestHandler):
         if action == "entry":
             if not data.get("requires_account") or self.user_id() is None:
                 return self.send_json({"answer": "Para eu registrar despesas e receitas, entre na sua conta primeiro."})
+            if parse_date(question) is None:
+                return self.send_json({"answer": "Não entendi essa data. Escreva no formato dia/mês, por exemplo “dia 11/11”."})
             draft = draft_transaction(question)
             if draft is None:
                 return self.send_json({"answer": (
