@@ -1171,6 +1171,12 @@ function expenses() {
 function incomes() {
   return currentMonthTransactions().filter(t=>t.kind==='income')
 }
+// Salário fixo do perfil: entra como receita todo mês, sem precisar lançar de novo.
+// Se no mês já existir um lançamento na categoria "Salário", ele vale no lugar (para não contar duas vezes).
+function fixedSalaryThisMonth() {
+  const hasSalaryEntry=incomes().some(t=>t.category==='Salário');
+  return hasSalaryEntry?0:Number(state.user.salary||0)
+}
 function currentMonthTransactions() {
   const month=localDate(new Date()).slice(0,7);
   return state.data.transactions.filter(t=>t.happened_on.startsWith(month))
@@ -1264,7 +1270,8 @@ function insightMarkup(income,expense,cats) {
   return parts.join('')
 }
 function overview() {
-  const income = total(incomes());
+  const fixedSalary = fixedSalaryThisMonth();
+  const income = total(incomes()) + fixedSalary;
   const expense = total(expenses());
   const balance = income - expense;
   const categories = categoriesTotals();
@@ -1278,8 +1285,8 @@ function overview() {
   const description = isDemo
     ? 'Explore os recursos usando dados fictícios de exemplo.'
     : 'Um panorama claro do seu mês, um passo de cada vez.';
-  const salaryNote = state.user.salary
-    ? `Salário informado: ${money(state.user.salary)}`
+  const salaryNote = fixedSalary
+    ? `Inclui salário fixo de ${money(fixedSalary)}`
     : 'Inclui salário e extras';
 
   return `

@@ -656,7 +656,11 @@ def personal_assistant_answer(question, user, transactions, goals):
     expenses = [item for item in transactions if item["kind"] == "expense"]
     incomes = [item for item in transactions if item["kind"] == "income"]
     expense_total = sum(float(item["amount"]) for item in expenses)
-    income_total = sum(float(item["amount"]) for item in incomes) or float(user["salary"] or 0)
+    # Mesma regra da Visão geral: o salário do perfil conta todo mês,
+    # a não ser que já exista um lançamento na categoria "Salário" no mês.
+    has_salary_entry = any(item["category"] == "Salário" for item in incomes)
+    fixed_salary = 0 if has_salary_entry else float(user["salary"] or 0)
+    income_total = sum(float(item["amount"]) for item in incomes) + fixed_salary
     balance = income_total - expense_total
     by_category = {}
     for item in expenses:
