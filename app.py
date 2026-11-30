@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import io
 import json
 import math
 import os
@@ -90,10 +91,14 @@ def read_amount(value):
 # Chave que assina os cookies de login.
 # Na hospedagem ela vem da variável MINDFINANCE_SECRET (lá não dá para gravar arquivos).
 # No computador ela fica salva em dados/.secret.
+REQUIRED_ON_VERCEL = ["MYSQL_HOST", "MYSQL_PORT", "MYSQL_USER", "MYSQL_PASSWORD", "MYSQL_DATABASE", "MINDFINANCE_SECRET"]
+# Variáveis que faltam no painel do Vercel. Em vez de "quebrar" a função, o site avisa quais são.
+MISSING_SETTINGS = [name for name in REQUIRED_ON_VERCEL if not os.environ.get(name)] if ON_VERCEL else []
+
 if os.environ.get("MINDFINANCE_SECRET"):
     SECRET = os.environ["MINDFINANCE_SECRET"].encode()
 elif ON_VERCEL:
-    raise RuntimeError("Cadastre a variável MINDFINANCE_SECRET no painel do Vercel.")
+    SECRET = b""  # sem a variável, nenhuma rota da API funciona (veja run_safely)
 else:
     DATA.mkdir(exist_ok=True)
     if SECRET_FILE.exists():
@@ -854,9 +859,25 @@ class Handler(BaseHTTPRequestHandler):
     def do_PATCH(self):
         self.run_safely(self.handle_patch)
 
+    def health(self):
+        """Página de diagnóstico: diz se as configurações existem (sem mostrar valores) e se o banco conecta."""
+        report = {"vercel": ON_VERCEL, "variaveis_faltando": MISSING_SETTINGS, "banco": "não testado"}
+        if not MISSING_SETTINGS:
+            try:
+                ensure_db()
+                report["banco"] = "ok"
+            except Exception as error:
+                report["banco"] = f"erro: {type(error).__name__}: {error}"
+        return self.send_json(report, 200 if report["banco"] == "ok" else 500)
+
     def run_safely(self, handler):
         try:
-            ensure_db()  # no computador já foi feito ao iniciar; no Vercel acontece no 1º acesso
+            if urlparse(self.path).path == "/api/health":
+                return self.health()
+            if MISSING_SETTINGS and urlparse(self.path).path.startswith("/api/"):
+                return self.send_json({"error": "Configure no Vercel as variáveis: " + ", ".join(MISSING_SETTINGS)}, 500)
+            if urlparse(self.path).path.startswith("/api/"):
+                ensure_db()  # no computador já foi feito ao iniciar; no Vercel acontece no 1º acesso
             handler()
         except Exception as error:
             print(f"Erro ao atender {self.command} {self.path}: {error}")
@@ -1096,6 +1117,47 @@ class Handler(BaseHTTPRequestHandler):
             db.execute("UPDATE users SET name=?, salary=?, theme=?, accent=? WHERE id=?", (name, salary, theme, accent, uid))
             user = db.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
         return self.send_json({"user": public_user(user)})
+
+
+class _FakeSocket:
+    """Imita uma conexão de rede para reaproveitar a classe Handler fora do servidor."""
+
+    def __init__(self, request_bytes):
+        self.request = io.BytesIO(request_bytes)
+        self.response = io.BytesIO()
+
+    def makefile(self, mode, *args, **kwargs):
+        return self.request if "r" in mode else self.response
+
+    def sendall(self, data):
+        self.response.write(data)
+
+
+def app(environ, start_response):
+    """Entrada no formato WSGI, usada pelo Vercel quando a predefinição do projeto é "Python".
+    Monta o pedido HTTP, passa para a mesma classe Handler e devolve a resposta."""
+    path = environ.get("PATH_INFO", "/") or "/"
+    if environ.get("QUERY_STRING"):
+        path += "?" + environ["QUERY_STRING"]
+    length = int(environ.get("CONTENT_LENGTH") or 0)
+    body = environ["wsgi.input"].read(length) if length else b""
+    lines = [f"{environ.get('REQUEST_METHOD', 'GET')} {path} HTTP/1.1",
+             f"Content-Length: {len(body)}",
+             f"Content-Type: {environ.get('CONTENT_TYPE', '')}",
+             f"Cookie: {environ.get('HTTP_COOKIE', '')}"]
+    raw_request = ("\r\n".join(lines) + "\r\n\r\n").encode() + body
+
+    connection = _FakeSocket(raw_request)
+    Handler(connection, ("127.0.0.1", 0), None)
+
+    head, _, response_body = connection.response.getvalue().partition(b"\r\n\r\n")
+    status_line, *header_lines = head.decode("iso-8859-1").split("\r\n")
+    # Cabeçalhos de conexão (ex.: "Connection: close" das páginas 404) não são permitidos no WSGI.
+    hop_by_hop = {"connection", "keep-alive", "transfer-encoding", "upgrade"}
+    headers = [tuple(line.split(": ", 1)) for line in header_lines
+               if ": " in line and line.split(":", 1)[0].lower() not in hop_by_hop]
+    start_response(status_line.split(" ", 1)[1], headers)
+    return [response_body]
 
 
 # O servidor só inicia quando o arquivo é executado diretamente (py app.py).
