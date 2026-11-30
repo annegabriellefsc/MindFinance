@@ -1731,8 +1731,17 @@ function render() {
     state.periodMode=event.currentTarget.value;
     render()
   });
+  // Enquanto a pessoa digita o ano (2, 20, 202...), o navegador já avisa uma "mudança".
+  // Se a página fosse redesenhada nessa hora, o campo perderia o cursor no meio da digitação.
+  // Por isso só atualizamos quando o ano está completo (entre 1900 e 2100).
+  const completeYear=value=> {
+    const year=Number(String(value).slice(0,4));
+    return /^\d{4}-/.test(value)&&year>=1900&&year<=2100
+  };
   document.querySelector('#period-month')?.addEventListener('change',event=> {
-    if(event.currentTarget.value)state.periodMonth=event.currentTarget.value;
+    const value=event.currentTarget.value;
+    if(!completeYear(value))return;
+    state.periodMonth=value;
     render()
   });
   document.querySelector('#period-year')?.addEventListener('change',event=> {
@@ -1741,11 +1750,15 @@ function render() {
     render()
   });
   document.querySelector('#period-start')?.addEventListener('change',event=> {
-    state.periodStart=event.currentTarget.value;
+    const value=event.currentTarget.value;
+    if(!completeYear(value))return;
+    state.periodStart=value;
     render()
   });
   document.querySelector('#period-end')?.addEventListener('change',event=> {
-    state.periodEnd=event.currentTarget.value;
+    const value=event.currentTarget.value;
+    if(!completeYear(value))return;
+    state.periodEnd=value;
     render()
   });
   document.querySelector('#all-spending')?.addEventListener('click',()=> {
