@@ -886,8 +886,10 @@ function nav() {
   }).join('');
 }
 function assistantWidget(isLoggedIn = Boolean(state.user)) {
+  const isDemo = isLoggedIn && state.user.email === 'demo@mindfinance.app';
+  const firstName = isDemo ? 'visitante' : (isLoggedIn ? state.user.name.split(' ')[0] : '');
   const welcomeMessage = isLoggedIn
-    ? `Oi, ${esc(state.user.name.split(' ')[0])}! Eu sou a Mindi. Posso explicar como usar o site, conferir seus lançamentos e metas e registrar despesas ou receitas para você. Experimente: “gastei 30 reais de uber”.`
+    ? `Oi, ${esc(firstName)}! Eu sou a Mindi. Posso explicar como usar o site, conferir seus lançamentos e metas e registrar despesas ou receitas para você. Experimente: “gastei 30 reais de uber”.`
     : 'Oi! Eu sou a Mindi. Posso explicar como usar o MindFinance e responder dúvidas gerais sobre orçamento, gastos e metas. Para analisar seus dados pessoais, entre na sua conta.';
   const suggestions = isLoggedIn
     ? [

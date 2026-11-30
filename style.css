@@ -1182,6 +1182,15 @@ td.muted {
 .check-line input {
   accent-color: var(--accent)
 }
+/* A caixinha "Despesa fixa mensal" também tem a classe .field, que deixava o input com 100% de largura.
+   Aqui ela volta ao tamanho normal de uma caixa de seleção. */
+.check-line.field input,
+.modal .check-line.field input {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+}
 .modal-actions {
   display: flex;
   justify-content: flex-end;
@@ -2250,6 +2259,31 @@ html[data-theme="light"] .button.danger {
   }
   .heading-row > .button::first-letter {
     font-size: inherit;
+  }
+  /* Tabelas de lançamentos: some a coluna Categoria (o ícone colorido já indica) para o valor caber na tela */
+  .table-wrap th:nth-child(2),
+  .table-wrap td:nth-child(2) {
+    display: none;
+  }
+  .table-wrap th,
+  .table-wrap td {
+    padding-inline: 5px;
+  }
+  .table-wrap td:first-child {
+    white-space: normal; /* descrição longa quebra linha em vez de empurrar o valor */
+  }
+}
+/* Celulares pequenos: topo da página inicial mais compacto */
+@media (max-width: 400px) {
+  .landing-header .brand-image {
+    width: 78px;
+    height: auto;
+  }
+  .landing-actions .button {
+    white-space: nowrap;
+  }
+  .landing-actions .button span {
+    display: none; /* tira a setinha "→" do botão Criar conta */
   }
 }
 
