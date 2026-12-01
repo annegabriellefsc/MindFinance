@@ -73,6 +73,15 @@ def read_amount(value):
         return None
     return round(amount, 2)
 
+def transaction_error(data):
+    try:
+        too_big = float(data.get("amount")) > MAX_AMOUNT
+    except (TypeError, ValueError):
+        too_big = False
+    if too_big:
+        return "O valor máximo permitido é R$ 9.999.999.999,99."
+    return "Informe descrição, tipo, categoria, valor maior que zero e data válida."
+
 REQUIRED_ON_VERCEL = ["MYSQL_HOST", "MYSQL_PORT", "MYSQL_USER", "MYSQL_PASSWORD", "MYSQL_DATABASE", "MINDFINANCE_SECRET"]
 MISSING_SETTINGS = [name for name in REQUIRED_ON_VERCEL if not os.environ.get(name)] if ON_VERCEL else []
 
@@ -987,7 +996,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/transactions":
             values = read_transaction(data)
             if values is None:
-                return self.send_json({"error": "Informe descrição, tipo, categoria, valor maior que zero e data válida."}, 400)
+                return self.send_json({"error": transaction_error(data)}, 400)
             with connect() as db:
                 result = db.execute(
                     "INSERT INTO transactions(user_id,title,category,kind,amount,happened_on,recurring) VALUES(?,?,?,?,?,?,?)",
@@ -1084,7 +1093,7 @@ class Handler(BaseHTTPRequestHandler):
         if transaction_match:
             values = read_transaction(data)
             if values is None:
-                return self.send_json({"error": "Confira descrição, categoria, tipo, valor e data do lançamento."}, 400)
+                return self.send_json({"error": transaction_error(data)}, 400)
             transaction_id = int(transaction_match.group(1))
             with connect() as db:
                 db.execute(

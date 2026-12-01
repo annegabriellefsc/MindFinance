@@ -178,6 +178,8 @@ async function api(path, options = {}) {
 }
 
 function notify(message) {
+  const openDialog = document.querySelector('dialog[open]');
+  (openDialog || document.body).append(toastEl);
   toastEl.textContent = message;
   toastEl.classList.add('show');
   clearTimeout(notify.timer);
@@ -1298,7 +1300,7 @@ function overview() {
     <section class="stats">
       ${stat('Saldo do mês', money(balance), '◒', 'Receitas menos despesas', balance >= 0 ? 'positive' : 'negative')}
       ${stat('Receitas do mês', money(income), '↙', salaryNote, 'positive')}
-      ${stat('Despesas do mês', money(expense), '↗', `${expenses().length} lançamentos registrados`)}
+      ${stat('Despesas do mês', money(expense), '↗', `${expenses().length} ${expenses().length === 1 ? 'lançamento registrado' : 'lançamentos registrados'}`)}
       ${stat('Metas ativas', String(state.data.goals.filter((goal) => Number(goal.saved) < Number(goal.target)).length), '◎', 'Seus planos em andamento')}
     </section>
 
