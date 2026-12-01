@@ -8,6 +8,7 @@ Site publicado: https://mind-finance-gold.vercel.app
 
 - Cadastro com confirmação por e-mail e opção de recuperar a senha
 - Registro de renda, despesas e receitas extras
+- Despesas previstas e despesas fixas com lembrete por e-mail um dia antes e no dia do vencimento
 - Gastos por categoria com filtro por período
 - Metas com acompanhamento do progresso
 - Tema claro ou escuro e escolha de cor

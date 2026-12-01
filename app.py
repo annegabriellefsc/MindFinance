@@ -1,3 +1,4 @@
+import calendar
 import hashlib
 import hmac
 import io
@@ -8,11 +9,12 @@ import difflib
 import re
 import secrets
 import smtplib
+import threading
 import time
 import unicodedata
 from decimal import Decimal
 from email.message import EmailMessage
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -220,6 +222,13 @@ def reset_demo(db, uid):
     today = date.today()
     db.execute("DELETE FROM transactions WHERE user_id=?", (uid,))
     db.execute("DELETE FROM goals WHERE user_id=?", (uid,))
+    db.execute("DELETE FROM planned_expenses WHERE user_id=?", (uid,))
+    card_due = today + timedelta(days=5)
+    rent_due = next_month_due(today.replace(day=3), 3)
+    db.execute("INSERT INTO planned_expenses(user_id,title,category,amount,due_on,due_day,recurring,variable) VALUES(?,?,?,?,?,?,?,?)",
+               (uid, "Fatura do cartão", "Outros", 0, card_due.isoformat(), card_due.day, 1, 1))
+    db.execute("INSERT INTO planned_expenses(user_id,title,category,amount,due_on,due_day,recurring) VALUES(?,?,?,?,?,?,?)",
+               (uid, "Aluguel", "Moradia", 1500, rent_due.isoformat(), 3, 1))
     db.execute("UPDATE users SET name=?, salary=5200, theme='dark', accent='violet' WHERE id=?",
                ("Conta Demonstração", uid))
     examples = [
@@ -273,6 +282,23 @@ def init_db(reset_demo_data=True):
           CHECK (kind IN ('income','expense')),
           CHECK (amount > 0),
           FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB""",
+        """CREATE TABLE IF NOT EXISTS planned_expenses (
+          id BIGINT AUTO_INCREMENT PRIMARY KEY,
+          user_id BIGINT NOT NULL,
+          title VARCHAR(100) NOT NULL,
+          category VARCHAR(40) NOT NULL,
+          amount DECIMAL(12,2) NOT NULL,
+          due_on CHAR(10) NOT NULL,
+          due_day INT NOT NULL,
+          recurring TINYINT(1) NOT NULL DEFAULT 0,
+          variable TINYINT(1) NOT NULL DEFAULT 0,
+          paid TINYINT(1) NOT NULL DEFAULT 0,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB""",
+        """CREATE TABLE IF NOT EXISTS reminders_sent (
+          reminder_key VARCHAR(190) PRIMARY KEY,
+          sent_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
         ) ENGINE=InnoDB""",
         """CREATE TABLE IF NOT EXISTS goals (
           id BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -522,7 +548,7 @@ CATEGORY_ALIASES = {
 ACTION_WORDS = ("coloca", "coloque", "adiciona", "adicione", "registra", "registre", "lanca", "lance",
                 "anota", "anote", "inclui", "inclua", "cria", "crie", "gastei", "paguei", "comprei",
                 "recebi", "ganhei", "guardei", "depositei", "guarda", "guarde", "deposita", "deposite",
-                "separa", "separe", "poe", "bota")
+                "separa", "separe", "poe", "bota", "cadastra", "cadastre", "agenda", "agende")
 QUESTION_WORDS = ("como", "onde", "qual", "quais", "quanto", "posso", "consigo", "da pra", "e possivel")
 INCOME_WORDS = ("receita", "recebi", "ganhei", "renda", "salario", "freelance", "freela", "extra", "bico")
 
@@ -538,17 +564,176 @@ def assistant_action(question):
     return "entry"
 
 
-def find_goal(question, goals):
+TITLE_STOPWORDS = {"para", "minha", "meta", "metas", "nova", "novo", "conta", "contas", "fatura", "das", "dos", "com"}
+
+
+def find_by_title(question, items, single_fallback=True):
     text = normalized_text(question)
-    for goal in goals:
-        words = [word for word in normalized_text(goal["title"]).split()
-                 if len(word) > 3 and word not in ("para", "minha", "meta", "metas", "nova")]
-        if any(mentions(text, word) for word in words):
-            return goal
-    return goals[0] if len(goals) == 1 else None
+    best, best_score = None, 0
+    for item in items:
+        words = [word for word in normalized_text(item["title"]).split()
+                 if len(word) > 2 and word not in TITLE_STOPWORDS]
+        score = sum(1 for word in words if mentions(text, word))
+        if score > best_score:
+            best, best_score = item, score
+    if best is None and single_fallback and len(items) == 1:
+        return items[0]
+    return best
+
+
+def find_goal(question, goals):
+    return find_by_title(question, goals)
+
+
+CANCEL_WORDS = ("cancelei", "cancelar", "cancela", "cancele", "encerrar", "encerra", "encerre",
+                "parei de pagar", "nao pago mais", "nao vou pagar mais")
+DUE_WORDS = ("vence", "vencem", "vencendo", "vencimento", "vencimentos", "a pagar", "pra pagar", "para pagar",
+             "previstas", "prevista", "boletos", "proximas contas")
+PAST_WORDS = ("paguei", "gastei", "comprei", "recebi", "ganhei", "guardei", "depositei")
+LEADING_WORDS = {"me", "lembra", "lembre", "lembrete", "de", "da", "do", "das", "dos", "adiciona", "adicione",
+                 "cadastra", "cadastre", "coloca", "coloque", "registra", "registre", "cria", "crie", "anota",
+                 "anote", "agenda", "agende", "uma", "um", "a", "o", "as", "os", "nova", "novo", "despesa",
+                 "prevista", "pagar", "que", "eu", "preciso", "tenho", "vou", "e", "mindi", "por", "favor"}
+TRAILING_WORDS = {"de", "da", "do", "no", "na", "em", "que", "vence", "vencimento", "com", "valor", "todo", "todos",
+                  "mes", "meses", "mensal", "fixa", "dia", "e", "reais", "real", "sem", "vai", "vencer", "para",
+                  "pra", "o", "a", "os", "as", "sempre", "amanha", "hoje", "mensalmente"}
+
+
+def planned_intent(question):
+    text = normalized_text(question)
+    if mentions(text, *CANCEL_WORDS):
+        return "cancel"
+    asks = mentions(text, *QUESTION_WORDS) or mentions(text, "o que tenho", "tenho que pagar", "quais sao")
+    if asks and mentions(text, *DUE_WORDS):
+        return "list"
+    if asks or mentions(text, *PAST_WORDS):
+        return None
+    if mentions(text, "lembra", "lembre", "lembrete", "prevista", "vence", "vencimento", "vai vencer"):
+        return "add"
+    if mentions(text, "conta", "fatura", "boleto") and DATE_PATTERN.search(question):
+        return "add"
+    if mentions(text, *ACTION_WORDS) and written_date_is_future(question):
+        return "add"
+    return None
+
+
+def written_date_is_future(question):
+    found, _ = written_date(question)
+    return found is not None and found > date.today()
+
+
+def parse_due(question):
+    today = date.today()
+    text = normalized_text(question)
+    match = DATE_PATTERN.search(question)
+    if match and match.group(4):
+        day = int(match.group(4))
+        if not 1 <= day <= 31:
+            return None
+        due = today.replace(day=min(day, calendar.monthrange(today.year, today.month)[1]))
+        return due if due >= today else next_month_due(due, day)
+    found, kind = written_date(question)
+    if kind is None:
+        if mentions(text, "amanha"):
+            return today + timedelta(days=1)
+        return today if mentions(text, "hoje") else None
+    if found and kind == "data" and found < today:
+        found = found.replace(year=found.year + 1)
+    return found
+
+
+def planned_title(question):
+    text = DATE_PATTERN.sub(" ", question)
+    text = re.sub(r"r\$\s*\d[\d.,]*|\b\d[\d.,]*\s*(?:reais|real|conto)?", " ", text, flags=re.IGNORECASE)
+    words = re.findall(r"[\wÀ-ÿ]+", text)
+    while words and normalized_text(words[0]) in LEADING_WORDS:
+        words.pop(0)
+    while words and normalized_text(words[-1]) in TRAILING_WORDS:
+        words.pop()
+    title = " ".join(words)[:100]
+    return title[:1].upper() + title[1:] if title else None
+
+
+def draft_planned(question):
+    due = parse_due(question)
+    title = planned_title(question)
+    if due is None or not title:
+        return None
+    text = normalized_text(question)
+    category = next((name for name, words in CATEGORY_ALIASES.items() if mentions(text, name, *words)), "Outros")
+    recurring = mentions(text, "todo mes", "todos os meses", "mensal", "mensalmente", "fixa", "sempre")
+    return {"title": title, "category": category, "amount": parse_brl(question) or 0,
+            "due_on": due.isoformat(), "recurring": recurring}
+
+
+def planned_draft_message(draft):
+    due = date.fromisoformat(draft["due_on"]).strftime("%d/%m/%Y")
+    value = f"de {format_brl(draft['amount'])}" if draft["amount"] else "sem valor definido (você pode colocar depois em Editar)"
+    repeat = " Ela vai se repetir todo mês." if draft["recurring"] else ""
+    return (f"Vou cadastrar a despesa prevista “{draft['title']}” {value}, categoria {draft['category']}, "
+            f"com vencimento em {due}.{repeat} Você recebe um lembrete por e-mail um dia antes e no dia. Confirma?")
+
+
+def planned_list_answer(question, planned):
+    if not planned:
+        return ("Você não tem contas previstas. Para cadastrar, diga por exemplo “lembra da fatura do cartão dia 10” "
+                "ou use a página Despesas previstas.")
+    text = normalized_text(question)
+    today = date.today()
+    if mentions(text, "hoje"):
+        limit, period = today, "hoje"
+    elif mentions(text, "amanha"):
+        limit, period = today + timedelta(days=1), "até amanhã"
+    elif mentions(text, "semana"):
+        limit, period = today + timedelta(days=7), "nos próximos 7 dias"
+    elif mentions(text, "mes"):
+        limit, period = today.replace(day=calendar.monthrange(today.year, today.month)[1]), "até o fim do mês"
+    else:
+        limit, period = None, ""
+    items = [item for item in planned if limit is None or date.fromisoformat(item["due_on"]) <= limit]
+    if not items:
+        return f"Nenhuma conta vence {period}. Sua próxima conta é “{planned[0]['title']}”, em {date.fromisoformat(planned[0]['due_on']).strftime('%d/%m/%Y')}."
+    lines = [f"Suas contas {period}:" if period else "Suas próximas contas:"]
+    for item in items[:8]:
+        due = date.fromisoformat(item["due_on"])
+        days = (due - today).days
+        if days < 0:
+            when = f"atrasada desde {due.strftime('%d/%m')}"
+        elif days == 0:
+            when = "vence hoje"
+        elif days == 1:
+            when = "vence amanhã"
+        else:
+            when = f"vence em {due.strftime('%d/%m')}"
+        value = format_brl(item["amount"]) if float(item["amount"]) > 0 else "valor a definir"
+        fixed = " (fixa)" if item["recurring"] else ""
+        lines.append(f"• {item['title']}{fixed}: {value}, {when}")
+    if len(items) > 8:
+        lines.append(f"…e mais {len(items) - 8} na página Despesas previstas.")
+    total = sum(float(item["amount"]) for item in items)
+    missing = " Algumas ainda estão sem valor." if any(float(item["amount"]) == 0 for item in items) else ""
+    lines.append(f"Total: {format_brl(total)}.{missing}")
+    return "\n".join(lines)
 
 
 DATE_PATTERN = re.compile(r"\b(?:dia\s+)?(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?\b|\bdia\s+(\d{1,2})\b", re.IGNORECASE)
+
+
+def written_date(question):
+    match = DATE_PATTERN.search(question)
+    if not match:
+        return None, None
+    day_text, month_text, year_text, only_day = match.groups()
+    today = date.today()
+    try:
+        if only_day:
+            return today.replace(day=int(only_day)), "dia"
+        year = int(year_text) if year_text else today.year
+        if year < 100:
+            year += 2000
+        return date(year, int(month_text), int(day_text)), "ano" if year_text else "data"
+    except ValueError:
+        return None, "invalida"
 
 
 def parse_date(question):
@@ -558,22 +743,11 @@ def parse_date(question):
         return today - timedelta(days=2)
     if mentions(text, "ontem"):
         return today - timedelta(days=1)
-    match = DATE_PATTERN.search(question)
-    if not match:
+    found, kind = written_date(question)
+    if kind is None:
         return today
-    day_text, month_text, year_text, only_day = match.groups()
-    try:
-        if only_day:
-            found = today.replace(day=int(only_day))
-        else:
-            year = int(year_text) if year_text else today.year
-            if year < 100:
-                year += 2000
-            found = date(year, int(month_text), int(day_text))
-        if found > today and not year_text and not only_day:
-            found = found.replace(year=found.year - 1)
-    except ValueError:
-        return None
+    if found and kind == "data" and found > today:
+        found = found.replace(year=found.year - 1)
     return found
 
 
@@ -751,6 +925,99 @@ def read_transaction(data):
     return title, category, kind, amount, happened, int(recurring)
 
 
+def read_planned(data):
+    title = str(data.get("title", "")).strip()[:100]
+    category = str(data.get("category", "Outros")).strip()
+    amount = read_amount(data.get("amount") or 0)
+    due = read_date(data.get("due_on") or "")
+    if not title or category not in EXPENSE_CATEGORIES or amount is None or not due:
+        return None
+    recurring = 1 if data.get("recurring") else 0
+    return title, category, amount, due, date.fromisoformat(due).day, recurring
+
+
+def brazil_today():
+    return (datetime.now(timezone.utc) - timedelta(hours=3)).date()
+
+
+def next_month_due(due, day):
+    year, month = (due.year + 1, 1) if due.month == 12 else (due.year, due.month + 1)
+    return date(year, month, min(day, calendar.monthrange(year, month)[1]))
+
+
+def add_fixed_planned(db, uid, title, category, amount, happened_on):
+    exists = db.execute("SELECT id FROM planned_expenses WHERE user_id=? AND recurring=1 AND paid=0 AND LOWER(title)=?",
+                        (uid, title.strip().lower())).fetchone()
+    if exists:
+        return
+    happened = date.fromisoformat(happened_on)
+    due = next_month_due(happened, happened.day)
+    db.execute("INSERT INTO planned_expenses(user_id,title,category,amount,due_on,due_day,recurring) VALUES(?,?,?,?,?,?,1)",
+               (uid, title, category, amount, due.isoformat(), happened.day))
+
+
+def collect_reminders(db, today):
+    tomorrow = today + timedelta(days=1)
+    rows = db.execute(
+        "SELECT p.title, p.category, p.amount, p.due_on, p.recurring, u.id AS user_id, u.name, u.email "
+        "FROM planned_expenses p JOIN users u ON u.id=p.user_id "
+        "WHERE p.paid=0 AND u.email_verified=1 AND u.email<>'demo@mindfinance.app' AND p.due_on IN (?,?)",
+        (today.isoformat(), tomorrow.isoformat())
+    ).fetchall()
+    return [(row, date.fromisoformat(row["due_on"]), "despesa fixa mensal" if row["recurring"] else "despesa prevista")
+            for row in rows]
+
+
+def reminder_text(name, items, today):
+    lines = [f"Olá, {name.split()[0]}!", "", "Este é o lembrete das suas contas no MindFinance:", ""]
+    for row, due, kind in items:
+        when = "vence hoje" if due == today else "vence amanhã"
+        value = format_brl(row["amount"]) if float(row["amount"]) > 0 else "valor a definir"
+        lines.append(f"- {row['title']} ({kind}, categoria {row['category']}): "
+                     f"{value}, {when}, {due.strftime('%d/%m/%Y')}.")
+    lines += ["", "Quando pagar, clique em \"Paguei\" na página Despesas previstas para a conta sair do seu saldo."]
+    if any(kind == "despesa fixa mensal" for _, _, kind in items):
+        lines.append("As despesas fixas voltam sozinhas para a lista do mês seguinte.")
+    lines += ["", "Equipe MindFinance"]
+    return "\n".join(lines)
+
+
+def send_reminders(today=None):
+    today = today or brazil_today()
+    by_email = {}
+    with connect() as db:
+        for row, due, kind in collect_reminders(db, today):
+            when = "hoje" if due == today else "amanha"
+            key = f"{row['user_id']}:{kind}:{row['title'].strip().lower()}:{due}:{when}"[:190]
+            try:
+                db.execute("INSERT INTO reminders_sent(reminder_key) VALUES(?)", (key,))
+            except IntegrityError:
+                continue
+            info = by_email.setdefault(row["email"], {"name": row["name"], "items": [], "keys": []})
+            info["items"].append((row, due, kind))
+            info["keys"].append(key)
+    sent = 0
+    for email, info in by_email.items():
+        try:
+            send_email(email, "Lembrete de contas - MindFinance", reminder_text(info["name"], info["items"], today))
+            sent += 1
+        except Exception as error:
+            print(f"Não foi possível enviar o lembrete para {email}: {error}")
+            with connect() as db:
+                for key in info["keys"]:
+                    db.execute("DELETE FROM reminders_sent WHERE reminder_key=?", (key,))
+    return sent
+
+
+def reminder_loop():
+    while True:
+        try:
+            send_reminders()
+        except Exception as error:
+            print(f"Erro ao verificar os lembretes: {error}")
+        time.sleep(3600)
+
+
 def read_goal(data):
     title = str(data.get("title", "")).strip()[:100]
     target = read_amount(data.get("target"))
@@ -912,7 +1179,15 @@ class Handler(BaseHTTPRequestHandler):
                 user = db.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
                 tx = db.execute("SELECT * FROM transactions WHERE user_id=? ORDER BY happened_on DESC,id DESC", (uid,)).fetchall()
                 goals = db.execute("SELECT * FROM goals WHERE user_id=? ORDER BY id DESC", (uid,)).fetchall()
-            return self.send_json({"user": public_user(user), "transactions": tx, "goals": goals, "month": current_month()})
+                planned = db.execute("SELECT * FROM planned_expenses WHERE user_id=? AND paid=0 ORDER BY due_on, id",
+                                     (uid,)).fetchall()
+            return self.send_json({"user": public_user(user), "transactions": tx, "goals": goals,
+                                   "planned": planned, "month": current_month()})
+        if path == "/api/cron/reminders":
+            secret = os.environ.get("CRON_SECRET", "")
+            if not secret or not hmac.compare_digest(self.headers.get("Authorization", ""), f"Bearer {secret}"):
+                return self.send_json({"error": "Não autorizado."}, 401)
+            return self.send_json({"sent": send_reminders()})
         if path.startswith("/api/"):
             return self.send_json({"error": "Rota não encontrada."}, 404)
         return self.send_file(path)
@@ -1016,7 +1291,49 @@ class Handler(BaseHTTPRequestHandler):
                     (uid, *values)
                 )
                 row = db.execute("SELECT * FROM transactions WHERE id=? AND user_id=?", (result.lastrowid, uid)).fetchone()
+                if row["recurring"]:
+                    add_fixed_planned(db, uid, row["title"], row["category"], row["amount"], row["happened_on"])
             return self.send_json({"transaction": row}, 201)
+        if path == "/api/planned":
+            values = read_planned(data)
+            if values is None:
+                return self.send_json({"error": "Informe descrição, categoria e data de vencimento válidas."}, 400)
+            variable = 1 if values[2] == 0 else 0
+            with connect() as db:
+                result = db.execute(
+                    "INSERT INTO planned_expenses(user_id,title,category,amount,due_on,due_day,recurring,variable) "
+                    "VALUES(?,?,?,?,?,?,?,?)",
+                    (uid, *values, variable)
+                )
+                row = db.execute("SELECT * FROM planned_expenses WHERE id=? AND user_id=?",
+                                 (result.lastrowid, uid)).fetchone()
+            return self.send_json({"planned": row}, 201)
+        planned_match = re.fullmatch(r"/api/planned/(\d+)/(pay|delete)", path)
+        if planned_match:
+            planned_id = int(planned_match.group(1))
+            with connect() as db:
+                item = db.execute("SELECT * FROM planned_expenses WHERE id=? AND user_id=? AND paid=0",
+                                  (planned_id, uid)).fetchone()
+                if item is None:
+                    return self.send_json({"error": "Despesa prevista não encontrada."}, 404)
+                if planned_match.group(2) == "pay":
+                    if float(item["amount"]) == 0:
+                        return self.send_json({"error": "Informe o valor da conta antes de marcar como paga."}, 400)
+                    db.execute(
+                        "INSERT INTO transactions(user_id,title,category,kind,amount,happened_on,recurring) VALUES(?,?,?,?,?,?,?)",
+                        (uid, item["title"], item["category"], "expense", item["amount"], date.today().isoformat(),
+                         item["recurring"])
+                    )
+                    if item["recurring"]:
+                        next_due = next_month_due(date.fromisoformat(item["due_on"]), item["due_day"])
+                        next_amount = 0 if item["variable"] else item["amount"]
+                        db.execute("UPDATE planned_expenses SET due_on=?, amount=? WHERE id=? AND user_id=?",
+                                   (next_due.isoformat(), next_amount, planned_id, uid))
+                    else:
+                        db.execute("UPDATE planned_expenses SET paid=1 WHERE id=? AND user_id=?", (planned_id, uid))
+                else:
+                    db.execute("DELETE FROM planned_expenses WHERE id=? AND user_id=?", (planned_id, uid))
+            return self.send_json({"ok": True})
         deposit_match = re.fullmatch(r"/api/goals/(\d+)/deposit", path)
         if deposit_match:
             amount = read_amount(data.get("amount"))
@@ -1062,6 +1379,36 @@ class Handler(BaseHTTPRequestHandler):
         chat = small_talk(question, first_name)
         if chat:
             return self.send_json({"answer": chat})
+
+        planned_kind = planned_intent(question)
+        if planned_kind:
+            uid = self.user_id() if data.get("requires_account") else None
+            if uid is None:
+                return self.send_json({"answer": "Para eu ver ou cadastrar suas contas a pagar, entre na sua conta primeiro."})
+            with connect() as db:
+                planned = db.execute("SELECT * FROM planned_expenses WHERE user_id=? AND paid=0 ORDER BY due_on, id",
+                                     (uid,)).fetchall()
+            if planned_kind == "list":
+                return self.send_json({"answer": planned_list_answer(question, planned)})
+            if planned_kind == "cancel":
+                fixed = [item for item in planned if item["recurring"]]
+                if not fixed:
+                    return self.send_json({"answer": "Você não tem despesas fixas cadastradas em Despesas previstas."})
+                item = find_by_title(question, fixed, single_fallback=False)
+                if item is None:
+                    names = ", ".join(f"“{entry['title']}”" for entry in fixed)
+                    return self.send_json({"answer": f"Não encontrei uma despesa fixa com esse nome. Suas despesas fixas são: {names}."})
+                return self.send_json({"answer": (
+                    f"Quer encerrar a despesa fixa “{item['title']}”? Ela deixa de aparecer nos próximos meses e para de "
+                    "gerar lembretes. Os pagamentos já feitos continuam nos lançamentos."
+                ), "draft": {"cancel_planned": {"id": item["id"], "title": item["title"]}}})
+            draft = draft_planned(question)
+            if draft is None:
+                return self.send_json({"answer": (
+                    "Para cadastrar uma conta a pagar, diga o nome e o dia do vencimento, por exemplo: "
+                    "“lembra da fatura do cartão dia 10” ou “conta de luz de 120 reais dia 15”."
+                )})
+            return self.send_json({"answer": planned_draft_message(draft), "draft": {"planned": draft}})
 
         action = assistant_action(question)
         if action == "goal":
@@ -1134,7 +1481,8 @@ class Handler(BaseHTTPRequestHandler):
         path = unquote(urlparse(self.path).path)
         transaction_match = re.fullmatch(r"/api/transactions/(\d+)", path)
         goal_match = re.fullmatch(r"/api/goals/(\d+)", path)
-        if path != "/api/settings" and not goal_match and not transaction_match:
+        planned_match = re.fullmatch(r"/api/planned/(\d+)", path)
+        if path != "/api/settings" and not goal_match and not transaction_match and not planned_match:
             return self.send_json({"error": "Rota não encontrada."}, 404)
         uid = self.require_user()
         if uid is None:
@@ -1143,6 +1491,21 @@ class Handler(BaseHTTPRequestHandler):
             data = self.body()
         except ValueError:
             return self.send_json({"error": "Confira os dados enviados."}, 400)
+        if planned_match:
+            values = read_planned(data)
+            if values is None:
+                return self.send_json({"error": "Informe descrição, categoria e data de vencimento válidas."}, 400)
+            planned_id = int(planned_match.group(1))
+            with connect() as db:
+                item = db.execute("SELECT * FROM planned_expenses WHERE id=? AND user_id=? AND paid=0",
+                                  (planned_id, uid)).fetchone()
+                if item is None:
+                    return self.send_json({"error": "Despesa prevista não encontrada."}, 404)
+                variable = 1 if item["variable"] or values[2] == 0 else 0
+                db.execute("UPDATE planned_expenses SET title=?,category=?,amount=?,due_on=?,due_day=?,recurring=?,variable=? "
+                           "WHERE id=? AND user_id=?", (*values, variable, planned_id, uid))
+                row = db.execute("SELECT * FROM planned_expenses WHERE id=? AND user_id=?", (planned_id, uid)).fetchone()
+            return self.send_json({"planned": row})
         if transaction_match:
             with connect() as db:
                 old = db.execute("SELECT category FROM transactions WHERE id=? AND user_id=?",
@@ -1209,7 +1572,8 @@ def app(environ, start_response):
     lines = [f"{environ.get('REQUEST_METHOD', 'GET')} {path} HTTP/1.1",
              f"Content-Length: {len(body)}",
              f"Content-Type: {environ.get('CONTENT_TYPE', '')}",
-             f"Cookie: {environ.get('HTTP_COOKIE', '')}"]
+             f"Cookie: {environ.get('HTTP_COOKIE', '')}",
+             f"Authorization: {environ.get('HTTP_AUTHORIZATION', '')}"]
     raw_request = ("\r\n".join(lines) + "\r\n\r\n").encode() + body
 
     connection = _FakeSocket(raw_request)
@@ -1234,4 +1598,5 @@ if __name__ == "__main__":
         raise SystemExit(1)
     print(f"\nMindFinance disponível em http://127.0.0.1:{PORT}")
     print("Demonstração: demo@mindfinance.app / mindfinance\n")
+    threading.Thread(target=reminder_loop, daemon=True).start()
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

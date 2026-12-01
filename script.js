@@ -861,6 +861,7 @@ function nav() {
   const items = [
     ['overview', 'Visão geral', '<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>'],
     ['transactions', 'Lançamentos', '<path d="M7 3.5h8l4 4V20a1 1 0 0 1-1 1H7a2 2 0 0 1-2-2V5.5a2 2 0 0 1 2-2Z"/><path d="M14.5 3.5v5h5M8.5 13h7M8.5 16.5h7"/>'],
+    ['planned', 'Despesas previstas', '<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>'],
     ['spending', 'Meus gastos', '<path d="M4 19V5M4 19h17"/><path d="m7 15 4-4 3 2 6-7"/><path d="M17 6h3v3"/>'],
     ['goals', 'Metas', '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1"/>'],
     ['profile', 'Perfil', '<circle cx="12" cy="8" r="3.5"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/>']
@@ -984,6 +985,28 @@ async function answerDraft(index, confirmed) {
   }
 
   try {
+    if (message.draft.planned) {
+      await api('/api/planned', { method: 'POST', body: JSON.stringify(message.draft.planned) });
+      await refresh();
+      state.assistantMessages.push({
+        role: 'assistant',
+        text: `Pronto! Cadastrei “${message.draft.planned.title}” nas Despesas previstas. Vou te lembrar por e-mail um dia antes e no dia do vencimento.`
+      });
+      renderAssistantMessages();
+      notify('Despesa prevista salva.');
+      return;
+    }
+    if (message.draft.cancel_planned) {
+      await api(`/api/planned/${message.draft.cancel_planned.id}/delete`, { method: 'POST', body: '{}' });
+      await refresh();
+      state.assistantMessages.push({
+        role: 'assistant',
+        text: `Pronto! Encerrei a despesa fixa “${message.draft.cancel_planned.title}”. Os pagamentos já feitos continuam nos lançamentos.`
+      });
+      renderAssistantMessages();
+      notify('Despesa fixa encerrada.');
+      return;
+    }
     if (message.draft.goal_id) {
       await depositGoal({ id: message.draft.goal_id }, message.draft.amount);
       state.assistantMessages.push({
@@ -1082,6 +1105,7 @@ function shell(content) {
   const pageNames = {
     overview: 'Visão geral',
     transactions: 'Lançamentos',
+    planned: 'Despesas previstas',
     spending: 'Meus gastos',
     goals: 'Metas',
     profile: 'Perfil'
@@ -1448,7 +1472,7 @@ function drawFlow() {
   const borderColor = getComputedStyle(document.documentElement)
     .getPropertyValue('--border');
 
-  context.font = '10px DM Sans, sans-serif';
+  context.font = '11px DM Sans, sans-serif';
   context.fillStyle = textColor;
   context.strokeStyle = borderColor;
   context.lineWidth = 1;
@@ -1559,6 +1583,48 @@ function transactionsPage() {
 
     <article class="card page-panel">
       ${recentTable(items, true)}
+    </article>`;
+}
+function daysUntil(isoDate) {
+  const today = new Date(`${localDate(new Date())}T12:00:00`);
+  return Math.round((new Date(`${isoDate}T12:00:00`) - today) / 86400000);
+}
+function dueLabel(days) {
+  if (days < 0) return `Atrasada há ${-days} ${days === -1 ? 'dia' : 'dias'}`;
+  if (days === 0) return 'Vence hoje';
+  if (days === 1) return 'Vence amanhã';
+  return `Vence em ${days} dias`;
+}
+function plannedPage() {
+  const planned = state.data.planned || [];
+  const total = planned.reduce((sum, item) => sum + Number(item.amount), 0);
+  const withoutValue = planned.filter(item => Number(item.amount) === 0).length;
+  const withoutText = withoutValue ? ` · ${withoutValue} ${withoutValue === 1 ? 'conta' : 'contas'} sem valor definido` : '';
+  const plannedRows = planned.map(item => {
+    const days = daysUntil(item.due_on);
+    const [icon, color] = categories[item.category] || categories.Outros;
+    const fixedTag = item.recurring ? '<span class="planned-tag">Fixa mensal</span>' : '';
+    return `<tr><td><span class="transaction-name"><span class="category-badge" style="color:${color}">${icon}</span>${esc(item.title)}${fixedTag}</span></td><td class="muted">${esc(item.category)}</td><td class="${days < 0 ? 'negative' : 'muted'}">${datePt(item.due_on)} · ${dueLabel(days)}</td><td class="amount">${Number(item.amount) > 0 ? money(item.amount) : '<span class="muted">A definir</span>'}</td><td class="table-action planned-actions"><button class="button sm" type="button" data-pay-planned="${item.id}">Paguei</button><button class="button ghost sm" type="button" data-edit-planned="${item.id}">Editar</button><button class="button ghost sm" type="button" data-delete-planned="${item.id}">${item.recurring ? 'Encerrar' : 'Excluir'}</button></td></tr>`;
+  }).join('') || '<tr><td class="table-empty" colspan="5">Nenhuma despesa prevista. Cadastre contas que ainda vão vencer, como a fatura do cartão ou o aluguel.</td></tr>';
+  return `
+    <div class="heading-row">
+      <div>
+        <div class="eyebrow">Contas a pagar</div>
+        <h1>Despesas previstas</h1>
+        <p>Total previsto: ${money(total)}${withoutText}</p>
+      </div>
+      <button class="button" id="add-planned">＋ Nova despesa prevista</button>
+    </div>
+    <div class="insight planned-note">
+      <span class="insight-icon">✉</span>
+      <div>
+        <strong>Lembretes por e-mail</strong>
+        <p>Você recebe um e-mail um dia antes e no dia do vencimento de cada conta.</p>
+      </div>
+    </div>
+    <article class="card page-panel planned-card">
+      <div class="card-head"><div><h2>Próximas contas</h2><p>Ao clicar em Paguei, a conta entra nos lançamentos e sai do saldo. As fixas voltam para o mês seguinte.</p></div></div>
+      <div class="table-wrap"><table><thead><tr><th>Descrição</th><th>Categoria</th><th>Vencimento</th><th style="text-align:right">Valor</th><th class="table-action">Ações</th></tr></thead><tbody>${plannedRows}</tbody></table></div>
     </article>`;
 }
 function goalsPage() {
@@ -1735,7 +1801,7 @@ function render() {
     return
   }
   applyPrefs(state.user);
-  const content=state.page==='overview'?overview():state.page==='transactions'?transactionsPage():state.page==='spending'?spendingPage():state.page==='goals'?goalsPage():profilePage();
+  const content=state.page==='overview'?overview():state.page==='transactions'?transactionsPage():state.page==='spending'?spendingPage():state.page==='planned'?plannedPage():state.page==='goals'?goalsPage():profilePage();
   shell(content);
   if(state.page==='overview') {
     drawFlow();
@@ -1794,6 +1860,13 @@ function render() {
     const goal=state.data.goals.find(item=>String(item.id)===button.dataset.editGoal);
     if(goal)goalModal(goal)
   }));
+  document.querySelector('#add-planned')?.addEventListener('click', () => plannedModal());
+  document.querySelectorAll('[data-pay-planned]').forEach(button => button.addEventListener('click', () => plannedAction(button.dataset.payPlanned, 'pay')));
+  document.querySelectorAll('[data-edit-planned]').forEach(button => button.addEventListener('click', () => {
+    const item = state.data.planned.find(planned => String(planned.id) === button.dataset.editPlanned);
+    if (item) plannedModal(item);
+  }));
+  document.querySelectorAll('[data-delete-planned]').forEach(button => button.addEventListener('click', () => plannedAction(button.dataset.deletePlanned, 'delete')));
   document.querySelectorAll('[data-deposit-goal]').forEach(button=>button.addEventListener('click',()=>{
     const goal=state.data.goals.find(item=>String(item.id)===button.dataset.depositGoal);
     if(goal)depositModal(goal)
@@ -1885,6 +1958,51 @@ function goalModal(goal = null) {
       d.close();
       await refresh();
       notify(editing ? 'Meta atualizada.' : 'Sua meta foi criada.');
+    } catch (error) {
+      notify(error.message);
+    }
+  });
+}
+async function plannedAction(id, action) {
+  const item = state.data.planned.find(planned => String(planned.id) === String(id));
+  if (action === 'pay' && item && Number(item.amount) === 0) {
+    plannedModal(item);
+    notify('Informe o valor da conta antes de marcar como paga.');
+    return;
+  }
+  const question = item?.recurring
+    ? `Encerrar a despesa fixa "${item.title}"? Ela deixa de aparecer nos próximos meses e para de gerar lembretes. Os pagamentos já feitos continuam nos lançamentos.`
+    : 'Excluir esta despesa prevista?';
+  if (action === 'delete' && !confirm(question)) return;
+  try {
+    await api(`/api/planned/${id}/${action}`, { method: 'POST', body: '{}' });
+    await refresh();
+    if (action === 'pay') notify('Despesa paga e registrada nos lançamentos.');
+    else notify(item?.recurring ? 'Despesa fixa encerrada.' : 'Despesa prevista excluída.');
+  } catch (error) {
+    notify(error.message);
+  }
+}
+function plannedModal(item = null) {
+  const editing = Boolean(item);
+  const options = ['Moradia', 'Mercado', 'Transporte', 'Assinaturas', 'Lazer', 'Saúde', 'Educação', 'Outros']
+    .map(option => `<option value="${option}" ${item?.category === option ? 'selected' : ''}>${option}</option>`).join('');
+  const amount = item && Number(item.amount) > 0 ? Number(item.amount) : '';
+  const d = setModal('#entry-dialog', `<div class="modal-head"><h2>${editing ? 'Editar despesa prevista' : 'Nova despesa prevista'}</h2><button class="modal-close" aria-label="Fechar">×</button></div><form id="planned-form"><div class="form-grid"><div class="field wide"><label>Descrição</label><input name="title" placeholder="Ex.: fatura do cartão" maxlength="100" value="${esc(item?.title || '')}" required></div><div class="field"><label>Valor em reais (opcional)</label><div class="input-prefix"><span>R$</span><input type="text" inputmode="decimal" data-money-input name="amount" placeholder="A definir" value="${amount}" autocomplete="off"></div></div><div class="field"><label>Vencimento</label><input type="date" name="due_on" value="${esc(item?.due_on || '')}" required></div><div class="field wide"><label>Categoria</label><select name="category">${options}</select></div><label class="check-line field wide"><input type="checkbox" name="recurring" value="1" ${item?.recurring ? 'checked' : ''}> Repete todo mês (despesa fixa)</label></div><p class="field-help">Ainda não sabe o valor, como numa fatura de cartão? Deixe em branco e preencha depois em Editar. Uma conta fixa criada sem valor volta sem valor no mês seguinte. Você recebe um lembrete por e-mail um dia antes e no dia do vencimento.</p><div class="modal-actions"><button type="button" class="button secondary cancel-modal">Cancelar</button><button class="button">${editing ? 'Salvar alterações' : 'Salvar despesa'}</button></div></form>`);
+  bindMoneyInputs(d);
+  d.querySelector('.cancel-modal').addEventListener('click', () => d.close());
+  d.querySelector('form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const payload = normalizeMoneyFields(Object.fromEntries(new FormData(event.currentTarget)), ['amount']);
+    payload.recurring = payload.recurring === '1';
+    try {
+      await api(editing ? `/api/planned/${item.id}` : '/api/planned', {
+        method: editing ? 'PATCH' : 'POST',
+        body: JSON.stringify(payload)
+      });
+      d.close();
+      await refresh();
+      notify(editing ? 'Despesa prevista atualizada.' : 'Despesa prevista salva.');
     } catch (error) {
       notify(error.message);
     }
