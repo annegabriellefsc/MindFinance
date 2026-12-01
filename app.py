@@ -521,7 +521,8 @@ CATEGORY_ALIASES = {
 
 ACTION_WORDS = ("coloca", "coloque", "adiciona", "adicione", "registra", "registre", "lanca", "lance",
                 "anota", "anote", "inclui", "inclua", "cria", "crie", "gastei", "paguei", "comprei",
-                "recebi", "ganhei", "guardei", "depositei")
+                "recebi", "ganhei", "guardei", "depositei", "guarda", "guarde", "deposita", "deposite",
+                "separa", "separe", "poe", "bota")
 QUESTION_WORDS = ("como", "onde", "qual", "quais", "quanto", "posso", "consigo", "da pra", "e possivel")
 INCOME_WORDS = ("receita", "recebi", "ganhei", "renda", "salario", "freelance", "freela", "extra", "bico")
 
@@ -530,9 +531,21 @@ def assistant_action(question):
     text = normalized_text(question)
     if not mentions(text, *ACTION_WORDS) or mentions(text, *QUESTION_WORDS):
         return None
-    if mentions(text, "meta", "metas", "objetivo", "objetivos", "guardei", "depositei"):
-        return "goal"
+    if mentions(text, "meta", "metas", "objetivo", "objetivos", "guardei", "guarda", "guarde", "depositei", "deposita", "deposite"):
+        if mentions(text, "cria", "crie", "nova", "altera", "altere", "muda", "mude", "apaga", "apague"):
+            return "goal"
+        return "deposit"
     return "entry"
+
+
+def find_goal(question, goals):
+    text = normalized_text(question)
+    for goal in goals:
+        words = [word for word in normalized_text(goal["title"]).split()
+                 if len(word) > 3 and word not in ("para", "minha", "meta", "metas", "nova")]
+        if any(mentions(text, word) for word in words):
+            return goal
+    return goals[0] if len(goals) == 1 else None
 
 
 DATE_PATTERN = re.compile(r"\b(?:dia\s+)?(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?\b|\bdia\s+(\d{1,2})\b", re.IGNORECASE)
@@ -1004,6 +1017,25 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 row = db.execute("SELECT * FROM transactions WHERE id=? AND user_id=?", (result.lastrowid, uid)).fetchone()
             return self.send_json({"transaction": row}, 201)
+        deposit_match = re.fullmatch(r"/api/goals/(\d+)/deposit", path)
+        if deposit_match:
+            amount = read_amount(data.get("amount"))
+            if not amount:
+                return self.send_json({"error": "Informe um valor maior que zero."}, 400)
+            goal_id = int(deposit_match.group(1))
+            with connect() as db:
+                goal = db.execute("SELECT * FROM goals WHERE id=? AND user_id=?", (goal_id, uid)).fetchone()
+                if goal is None:
+                    return self.send_json({"error": "Meta não encontrada."}, 404)
+                if float(goal["saved"]) + amount > MAX_AMOUNT:
+                    return self.send_json({"error": "O valor máximo permitido é R$ 9.999.999.999,99."}, 400)
+                db.execute("UPDATE goals SET saved=saved+? WHERE id=? AND user_id=?", (amount, goal_id, uid))
+                db.execute(
+                    "INSERT INTO transactions(user_id,title,category,kind,amount,happened_on,recurring) VALUES(?,?,?,?,?,?,?)",
+                    (uid, f"Meta: {goal['title']}"[:100], "Metas", "expense", amount, date.today().isoformat(), 0)
+                )
+                row = db.execute("SELECT * FROM goals WHERE id=? AND user_id=?", (goal_id, uid)).fetchone()
+            return self.send_json({"goal": row}, 201)
         if path == "/api/goals":
             values = read_goal(data)
             if values is None:
@@ -1035,8 +1067,29 @@ class Handler(BaseHTTPRequestHandler):
         if action == "goal":
             return self.send_json({"answer": (
                 "Não consigo criar nem alterar metas por aqui. Para isso, abra o menu de três barras e "
-                "entre em Metas: lá você pode criar uma nova meta ou clicar em Editar para atualizar o valor guardado."
+                "entre em Metas: lá você pode criar uma nova meta ou editar uma que já existe. "
+                "Se quiser guardar dinheiro numa meta, é só me dizer, por exemplo: “guarda 100 reais na meta viagem”."
             )})
+        if action == "deposit":
+            uid = self.user_id() if data.get("requires_account") else None
+            if uid is None:
+                return self.send_json({"answer": "Para eu guardar dinheiro nas suas metas, entre na sua conta primeiro."})
+            with connect() as db:
+                goals = db.execute("SELECT id, title FROM goals WHERE user_id=? ORDER BY id", (uid,)).fetchall()
+            if not goals:
+                return self.send_json({"answer": "Você ainda não tem metas. Crie uma na aba Metas e depois me peça para guardar um valor nela."})
+            amount = parse_brl(question)
+            if not amount:
+                return self.send_json({"answer": "Não encontrei o valor. Tente, por exemplo: “guarda 100 reais na meta viagem”."})
+            goal = find_goal(question, goals)
+            if goal is None:
+                names = ", ".join(f"“{item['title']}”" for item in goals)
+                return self.send_json({"answer": f"Em qual meta? Suas metas são: {names}. Diga o nome junto com o valor."})
+            draft = {"goal_id": goal["id"], "goal_title": goal["title"], "amount": amount}
+            return self.send_json({"answer": (
+                f"Vou guardar {format_brl(amount)} na meta “{goal['title']}”. "
+                "Esse valor sai do seu saldo e aparece nos lançamentos como Metas. Confirma?"
+            ), "draft": draft})
         if action == "entry":
             if not data.get("requires_account") or self.user_id() is None:
                 return self.send_json({"answer": "Para eu registrar despesas e receitas, entre na sua conta primeiro."})
@@ -1091,6 +1144,11 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self.send_json({"error": "Confira os dados enviados."}, 400)
         if transaction_match:
+            with connect() as db:
+                old = db.execute("SELECT category FROM transactions WHERE id=? AND user_id=?",
+                                 (int(transaction_match.group(1)), uid)).fetchone()
+            if old and old["category"] == "Metas":
+                return self.send_json({"error": "Valores guardados em metas não podem ser editados aqui."}, 400)
             values = read_transaction(data)
             if values is None:
                 return self.send_json({"error": transaction_error(data)}, 400)

@@ -1022,6 +1022,14 @@ td.muted {
   align-items: center;
   margin-bottom: 12px;
 }
+.goal-buttons {
+  display: flex;
+  gap: 6px;
+}
+#deposit-form .field-help {
+  margin: 0 0 14px;
+  line-height: 1.5;
+}
 .goal-card-title {
   margin: 0 0 6px;
   font: 700 18px Manrope, sans-serif;

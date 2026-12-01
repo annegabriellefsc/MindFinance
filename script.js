@@ -34,7 +34,8 @@ const categories = {
   Educação: ['▤', '#aa89f6'],
   Outros: ['•', '#91909a'],
   Salário: ['↓', '#5dc8a0'],
-  Extra: ['✧', '#68adf5']
+  Extra: ['✧', '#68adf5'],
+  Metas: ['◎', '#e9b460']
 };
 
 const money = (value) => Number(value || 0).toLocaleString('pt-BR', {
@@ -983,6 +984,16 @@ async function answerDraft(index, confirmed) {
   }
 
   try {
+    if (message.draft.goal_id) {
+      await depositGoal({ id: message.draft.goal_id }, message.draft.amount);
+      state.assistantMessages.push({
+        role: 'assistant',
+        text: `Pronto! Guardei ${money(message.draft.amount)} na meta “${message.draft.goal_title}”. O valor já saiu do seu saldo.`
+      });
+      renderAssistantMessages();
+      notify('Valor guardado na meta.');
+      return;
+    }
     await api('/api/transactions', {
       method: 'POST',
       body: JSON.stringify(message.draft)
@@ -1241,7 +1252,7 @@ function txRows(items,editable=false) {
   if(!items.length)return`<tr><td class="table-empty" colspan="${editable?5:4}">Ainda não há lançamentos neste período.</td></tr>`;
   return items.map(t=> {
     const[icon,color]=categories[t.category]||categories.Outros;
-    return`<tr><td><span class="transaction-name"><span class="category-badge" style="color:${color}">${icon}</span>${esc(t.title)}</span></td><td class="muted">${esc(t.category)}</td><td class="muted">${datePt(t.happened_on)}${t.recurring?' · fixa':''}</td><td class="amount ${t.kind==='income'?'positive':''}">${t.kind==='income'?'+':'−'} ${money(t.amount)}</td>${editable?`<td class="table-action"><button class="button ghost sm" type="button" data-edit-entry="${t.id}">Editar</button></td>`:''}</tr>`
+    return`<tr><td><span class="transaction-name"><span class="category-badge" style="color:${color}">${icon}</span>${esc(t.title)}</span></td><td class="muted">${esc(t.category)}</td><td class="muted">${datePt(t.happened_on)}${t.recurring?' · fixa':''}</td><td class="amount ${t.kind==='income'?'positive':''}">${t.kind==='income'?'+':'−'} ${money(t.amount)}</td>${editable?`<td class="table-action">${t.category==='Metas'?'':`<button class="button ghost sm" type="button" data-edit-entry="${t.id}">Editar</button>`}</td>`:''}</tr>`
   }).join('')
 }
 function recentTable(items,editable=false) {
@@ -1579,7 +1590,10 @@ function goalsPage() {
       <article class="card goal-card">
         <div class="card-head">
           <span class="goal-icon">◎</span>
-          <button class="button ghost sm" type="button" data-edit-goal="${goal.id}">Editar</button>
+          <div class="goal-buttons">
+            <button class="button sm" type="button" data-deposit-goal="${goal.id}">＋ Guardar</button>
+            <button class="button ghost sm" type="button" data-edit-goal="${goal.id}">Editar</button>
+          </div>
         </div>
         <div class="eyebrow">${daysText}</div>
         <h2 class="goal-card-title">${esc(goal.title)}</h2>
@@ -1780,6 +1794,10 @@ function render() {
     const goal=state.data.goals.find(item=>String(item.id)===button.dataset.editGoal);
     if(goal)goalModal(goal)
   }));
+  document.querySelectorAll('[data-deposit-goal]').forEach(button=>button.addEventListener('click',()=>{
+    const goal=state.data.goals.find(item=>String(item.id)===button.dataset.depositGoal);
+    if(goal)depositModal(goal)
+  }));
   document.querySelector('#tx-filter')?.addEventListener('change',e=> {
     state.txFilter=e.target.value;
     render()
@@ -1867,6 +1885,29 @@ function goalModal(goal = null) {
       d.close();
       await refresh();
       notify(editing ? 'Meta atualizada.' : 'Sua meta foi criada.');
+    } catch (error) {
+      notify(error.message);
+    }
+  });
+}
+async function depositGoal(goal, amount) {
+  await api(`/api/goals/${goal.id}/deposit`, {
+    method: 'POST',
+    body: JSON.stringify({ amount })
+  });
+  await refresh();
+}
+function depositModal(goal) {
+  const d = setModal('#goal-dialog', `<div class="modal-head"><h2>Guardar na meta</h2><button class="modal-close" aria-label="Fechar">×</button></div><form id="deposit-form"><p class="field-help">${esc(goal.title)}: ${money(goal.saved)} de ${money(goal.target)}. O valor sai do seu saldo e aparece nos lançamentos como Metas.</p><div class="field"><label>Quanto você quer guardar?</label><input name="amount" data-money-input inputmode="decimal" placeholder="0,00" required></div><div class="modal-actions"><button type="button" class="button secondary cancel-modal">Cancelar</button><button class="button">Guardar</button></div></form>`);
+  bindMoneyInputs(d);
+  d.querySelector('.cancel-modal').addEventListener('click', () => d.close());
+  d.querySelector('form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const amount = parseMoneyInput(new FormData(event.currentTarget).get('amount'));
+    try {
+      await depositGoal(goal, Number.isFinite(amount) ? amount : 0);
+      d.close();
+      notify(`${money(amount)} guardado na meta.`);
     } catch (error) {
       notify(error.message);
     }
