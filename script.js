@@ -996,6 +996,17 @@ async function answerDraft(index, confirmed) {
       notify('Despesa prevista salva.');
       return;
     }
+    if (message.draft.delete_transaction) {
+      await api(`/api/transactions/${message.draft.delete_transaction.id}/delete`, { method: 'POST', body: '{}' });
+      await refresh();
+      state.assistantMessages.push({
+        role: 'assistant',
+        text: `Pronto! Excluí “${message.draft.delete_transaction.title}” de ${money(message.draft.delete_transaction.amount)}.`
+      });
+      renderAssistantMessages();
+      notify('Lançamento excluído.');
+      return;
+    }
     if (message.draft.cancel_planned) {
       await api(`/api/planned/${message.draft.cancel_planned.id}/delete`, { method: 'POST', body: '{}' });
       await refresh();
@@ -1276,7 +1287,7 @@ function txRows(items,editable=false) {
   if(!items.length)return`<tr><td class="table-empty" colspan="${editable?5:4}">Ainda não há lançamentos neste período.</td></tr>`;
   return items.map(t=> {
     const[icon,color]=categories[t.category]||categories.Outros;
-    return`<tr><td><span class="transaction-name"><span class="category-badge" style="color:${color}">${icon}</span>${esc(t.title)}</span></td><td class="muted">${esc(t.category)}</td><td class="muted">${datePt(t.happened_on)}${t.recurring?' · fixa':''}</td><td class="amount ${t.kind==='income'?'positive':''}">${t.kind==='income'?'+':'−'} ${money(t.amount)}</td>${editable?`<td class="table-action">${t.category==='Metas'?'':`<button class="button ghost sm" type="button" data-edit-entry="${t.id}">Editar</button>`}</td>`:''}</tr>`
+    return`<tr><td><span class="transaction-name"><span class="category-badge" style="color:${color}">${icon}</span>${esc(t.title)}</span></td><td class="muted">${esc(t.category)}</td><td class="muted">${datePt(t.happened_on)}${t.recurring?' · fixa':''}</td><td class="amount ${t.kind==='income'?'positive':''}">${t.kind==='income'?'+':'−'} ${money(t.amount)}</td>${editable?`<td class="table-action">${t.category==='Metas'?`<button class="button ghost sm" type="button" data-delete-entry="${t.id}">Excluir</button>`:`<button class="button ghost sm" type="button" data-edit-entry="${t.id}">Editar</button>`}</td>`:''}</tr>`
   }).join('')
 }
 function recentTable(items,editable=false) {
@@ -1836,6 +1847,10 @@ function render() {
   }
   document.querySelector('#add-entry')?.addEventListener('click',()=>entryModal());
   document.querySelector('#add-spending-entry')?.addEventListener('click',()=>entryModal());
+  document.querySelectorAll('[data-delete-entry]').forEach(button=>button.addEventListener('click',()=>{
+    const transaction=state.data.transactions.find(item=>String(item.id)===button.dataset.deleteEntry);
+    if(transaction)deleteEntry(transaction)
+  }));
   document.querySelectorAll('[data-edit-entry]').forEach(button=>button.addEventListener('click',()=>{
     const transaction=state.data.transactions.find(item=>String(item.id)===button.dataset.editEntry);
     if(transaction)entryModal(transaction)
@@ -1936,11 +1951,27 @@ function setModal(id,html) {
   };
   return d
 }
+async function deleteEntry(transaction) {
+  const isGoal = transaction.category === 'Metas';
+  const question = isGoal
+    ? `Excluir ${money(transaction.amount)} guardado na meta "${transaction.title.slice(6)}"? O valor sai da meta e volta para o seu saldo.`
+    : `Excluir o lançamento "${transaction.title}" de ${money(transaction.amount)}? Essa ação não pode ser desfeita.`;
+  if (!confirm(question)) return false;
+  try {
+    await api(`/api/transactions/${transaction.id}/delete`, { method: 'POST', body: '{}' });
+    await refresh();
+    notify(isGoal ? 'Valor retirado da meta.' : 'Lançamento excluído.');
+    return true;
+  } catch (error) {
+    notify(error.message);
+    return false;
+  }
+}
 function entryModal(transaction = null) {
   const editing = Boolean(transaction);
   const title = editing ? 'Editar lançamento' : 'Novo lançamento';
   const submitLabel = editing ? 'Salvar alterações' : 'Salvar lançamento';
-  const d = setModal('#entry-dialog', `<div class="modal-head"><h2>${title}</h2><button class="modal-close" aria-label="Fechar">×</button></div><form id="entry-form"><div class="form-grid"><div class="field"><label>Tipo</label><select name="kind" id="entry-kind"><option value="expense" ${transaction?.kind === 'expense' ? 'selected' : ''}>Despesa</option><option value="income" ${transaction?.kind === 'income' ? 'selected' : ''}>Receita</option></select></div><div class="field"><label>Valor em reais</label><div class="input-prefix"><span>R$</span><input type="text" inputmode="decimal" data-money-input name="amount" placeholder="0,00" value="${transaction ? Number(transaction.amount) : ''}" required autocomplete="off"></div></div><div class="field wide"><label>Descrição</label><input name="title" placeholder="Ex.: mercado, aluguel, salário" value="${esc(transaction?.title || '')}" required maxlength="100"></div><div class="field"><label>Categoria</label><select name="category" id="entry-category"></select></div><div class="field"><label>Data</label><input type="date" name="happened_on" value="${esc(transaction?.happened_on || localDate(new Date()))}" required></div><label class="check-line field wide" id="recurring-wrap"><input type="checkbox" name="recurring" value="1" ${transaction?.recurring ? 'checked' : ''}> Despesa fixa mensal</label></div><div class="modal-actions"><button type="button" class="button secondary cancel-modal">Cancelar</button><button class="button" type="submit">${submitLabel}</button></div></form>`);
+  const d = setModal('#entry-dialog', `<div class="modal-head"><h2>${title}</h2><button class="modal-close" aria-label="Fechar">×</button></div><form id="entry-form"><div class="form-grid"><div class="field"><label>Tipo</label><select name="kind" id="entry-kind"><option value="expense" ${transaction?.kind === 'expense' ? 'selected' : ''}>Despesa</option><option value="income" ${transaction?.kind === 'income' ? 'selected' : ''}>Receita</option></select></div><div class="field"><label>Valor em reais</label><div class="input-prefix"><span>R$</span><input type="text" inputmode="decimal" data-money-input name="amount" placeholder="0,00" value="${transaction ? Number(transaction.amount) : ''}" required autocomplete="off"></div></div><div class="field wide"><label>Descrição</label><input name="title" placeholder="Ex.: mercado, aluguel, salário" value="${esc(transaction?.title || '')}" required maxlength="100"></div><div class="field"><label>Categoria</label><select name="category" id="entry-category"></select></div><div class="field"><label>Data</label><input type="date" name="happened_on" value="${esc(transaction?.happened_on || localDate(new Date()))}" required></div><label class="check-line field wide" id="recurring-wrap"><input type="checkbox" name="recurring" value="1" ${transaction?.recurring ? 'checked' : ''}> Despesa fixa mensal</label></div><div class="modal-actions">${editing ? '<button type="button" class="button ghost delete-entry">Excluir lançamento</button>' : ''}<button type="button" class="button secondary cancel-modal">Cancelar</button><button class="button" type="submit">${submitLabel}</button></div></form>`);
   bindMoneyInputs(d);
   const kind = d.querySelector('#entry-kind');
   const category = d.querySelector('#entry-category');
@@ -1958,6 +1989,9 @@ function entryModal(transaction = null) {
   kind.addEventListener('change', updateCategories);
   updateCategories();
   d.querySelector('.cancel-modal').addEventListener('click', () => d.close());
+  d.querySelector('.delete-entry')?.addEventListener('click', async () => {
+    if (await deleteEntry(transaction)) d.close();
+  });
   d.querySelector('form').addEventListener('submit', async event => {
     event.preventDefault();
     const formData = new FormData(event.currentTarget);

@@ -997,9 +997,15 @@ td.muted {
 }
 .modal-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
   margin-top: 17px
+}
+.modal-actions .delete-entry {
+  margin-right: auto;
+  color: var(--red);
+  border-color: color-mix(in srgb, var(--red) 45%, transparent);
 }
 .field-help {
   font-size: 11px;

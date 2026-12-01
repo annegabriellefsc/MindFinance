@@ -320,6 +320,9 @@ def init_db(reset_demo_data=True):
         goal_columns = [row["Field"] for row in db.execute("SHOW COLUMNS FROM goals").fetchall()]
         if "done" not in goal_columns:
             db.execute("ALTER TABLE goals ADD COLUMN done TINYINT(1) NOT NULL DEFAULT 0")
+        if not db.execute("SELECT 1 FROM reminders_sent WHERE reminder_key='conversao:fixas'").fetchone():
+            convert_old_fixed(db)
+            db.execute("INSERT INTO reminders_sent(reminder_key) VALUES('conversao:fixas')")
         demo = db.execute("SELECT id FROM users WHERE email='demo@mindfinance.app'").fetchone()
         if demo:
             uid = demo["id"]
@@ -591,7 +594,7 @@ def find_by_title(question, items, single_fallback=True):
 CANCEL_WORDS = ("cancelei", "cancelar", "cancela", "cancele", "encerrar", "encerra", "encerre",
                 "parei de pagar", "nao pago mais", "nao vou pagar mais", "nao quero mais")
 REMOVE_WORDS = ("tira", "tirar", "tire", "remove", "remover", "remova", "exclui", "excluir", "exclua",
-                "apaga", "apagar", "apague", "deleta", "deletar", "delete")
+                "apaga", "apagar", "apague", "deleta", "deletar", "delete", "retira", "retirar", "retire")
 DUE_WORDS = ("vence", "vencem", "vencendo", "vencimento", "vencimentos", "a pagar", "pra pagar", "para pagar",
              "previstas", "prevista", "boletos", "proximas contas")
 PAST_WORDS = ("paguei", "gastei", "comprei", "recebi", "ganhei", "guardei", "depositei")
@@ -613,7 +616,7 @@ def planned_intent(question):
     asks = mentions(text, *QUESTION_WORDS) or mentions(text, "o que tenho", "tenho que pagar", "quais sao")
     if asks and mentions(text, *DUE_WORDS):
         return "list"
-    if asks or mentions(text, *PAST_WORDS):
+    if asks or mentions(text, *PAST_WORDS) or mentions(text, *REMOVE_WORDS):
         return None
     if mentions(text, "lembra", "lembre", "lembrete", "prevista", "vence", "vencimento", "vai vencer"):
         return "add"
@@ -627,6 +630,49 @@ def planned_intent(question):
 def written_date_is_future(question):
     found, _ = written_date(question)
     return found is not None and found > brazil_today()
+
+
+ENTRY_WORDS = ("lancamento", "lancamentos", "gasto", "gastos", "despesa", "receita", "compra", "registro")
+GOAL_VALUE_WORDS = ("valor", "dinheiro", "guardado", "guardei", "deposito", "depositei")
+
+
+def delete_intent(question):
+    text = normalized_text(question)
+    if not mentions(text, *REMOVE_WORDS) or mentions(text, "fixa", "fixas", "fixo", "assinatura", "mensal", "prevista"):
+        return False
+    if mentions(text, "meta", "metas"):
+        return bool(parse_brl(question)) or mentions(text, *GOAL_VALUE_WORDS)
+    return mentions(text, *ENTRY_WORDS)
+
+
+def find_transaction(question, transactions):
+    text = normalized_text(question)
+    amount = parse_brl(question)
+    items = transactions
+    if mentions(text, "meta", "metas"):
+        items = [item for item in items if item["category"] == "Metas"]
+    elif mentions(text, "receita"):
+        items = [item for item in items if item["kind"] == "income"]
+    elif mentions(text, "gasto", "gastos", "despesa", "compra"):
+        items = [item for item in items if item["kind"] == "expense"]
+    if amount:
+        items = [item for item in items if abs(float(item["amount"]) - amount) < 0.005]
+    named = [dict(item, title=f"{item['title']} {item['category']}") for item in items]
+    best = find_by_title(question, named, single_fallback=False)
+    if best:
+        return next(item for item in items if item["id"] == best["id"])
+    if items and (amount or mentions(text, "ultimo", "ultima")):
+        return items[0]
+    return None
+
+
+def delete_message(item):
+    day = date.fromisoformat(item["happened_on"]).strftime("%d/%m/%Y")
+    if item["category"] == "Metas":
+        return (f"Vou excluir {format_brl(item['amount'])} guardado na meta “{item['title'][6:]}”, do dia {day}. "
+                "O valor sai da meta e volta para o seu saldo. Confirma?")
+    return (f"Vou excluir o lançamento “{item['title']}” ({item['category']}) de {format_brl(item['amount'])}, "
+            f"do dia {day}. Essa ação não pode ser desfeita. Confirma?")
 
 
 def parse_due(question):
@@ -957,6 +1003,25 @@ def add_fixed_planned(db, uid, title, category, amount, happened_on):
     due = next_month_due(happened, happened.day)
     db.execute("INSERT INTO planned_expenses(user_id,title,category,amount,due_on,due_day,recurring) VALUES(?,?,?,?,?,?,1)",
                (uid, title, category, amount, due.isoformat(), happened.day))
+
+
+def convert_old_fixed(db):
+    rows = db.execute(
+        "SELECT t.user_id, t.title, t.category, t.amount, t.happened_on FROM transactions t "
+        "JOIN users u ON u.id=t.user_id WHERE t.recurring=1 AND t.kind='expense' AND u.email<>'demo@mindfinance.app' "
+        "ORDER BY t.happened_on DESC, t.id DESC"
+    ).fetchall()
+    today = brazil_today()
+    for row in rows:
+        first = date.fromisoformat(row["happened_on"])
+        due = next_month_due(first, first.day)
+        while due < today:
+            due = next_month_due(due, first.day)
+        exists = db.execute("SELECT id FROM planned_expenses WHERE user_id=? AND recurring=1 AND paid=0 AND LOWER(title)=?",
+                            (row["user_id"], row["title"].strip().lower())).fetchone()
+        if not exists:
+            db.execute("INSERT INTO planned_expenses(user_id,title,category,amount,due_on,due_day,recurring) VALUES(?,?,?,?,?,?,1)",
+                       (row["user_id"], row["title"], row["category"], row["amount"], due.isoformat(), first.day))
 
 
 def collect_reminders(db, today):
@@ -1297,6 +1362,18 @@ class Handler(BaseHTTPRequestHandler):
                 if row["recurring"]:
                     add_fixed_planned(db, uid, row["title"], row["category"], row["amount"], row["happened_on"])
             return self.send_json({"transaction": row}, 201)
+        delete_match = re.fullmatch(r"/api/transactions/(\d+)/delete", path)
+        if delete_match:
+            transaction_id = int(delete_match.group(1))
+            with connect() as db:
+                item = db.execute("SELECT * FROM transactions WHERE id=? AND user_id=?", (transaction_id, uid)).fetchone()
+                if item is None:
+                    return self.send_json({"error": "Lançamento não encontrado."}, 404)
+                if item["category"] == "Metas":
+                    db.execute("UPDATE goals SET saved=GREATEST(saved-?,0) WHERE user_id=? AND CONCAT('Meta: ',title)=?",
+                               (item["amount"], uid, item["title"]))
+                db.execute("DELETE FROM transactions WHERE id=? AND user_id=?", (transaction_id, uid))
+            return self.send_json({"ok": True})
         if path == "/api/planned":
             values = read_planned(data)
             if values is None:
@@ -1393,6 +1470,22 @@ class Handler(BaseHTTPRequestHandler):
         chat = small_talk(question, first_name)
         if chat:
             return self.send_json({"answer": chat})
+
+        if delete_intent(question):
+            uid = self.user_id() if data.get("requires_account") else None
+            if uid is None:
+                return self.send_json({"answer": "Para eu excluir lançamentos, entre na sua conta primeiro."})
+            with connect() as db:
+                transactions = db.execute("SELECT * FROM transactions WHERE user_id=? ORDER BY happened_on DESC, id DESC",
+                                          (uid,)).fetchall()
+            item = find_transaction(question, transactions)
+            if item is None:
+                return self.send_json({"answer": (
+                    "Não encontrei esse lançamento. Diga o nome ou o valor, por exemplo: "
+                    "“exclui o lançamento do mercado de 50 reais” ou “remove o último lançamento”."
+                )})
+            return self.send_json({"answer": delete_message(item), "draft": {"delete_transaction": {
+                "id": item["id"], "title": item["title"], "amount": float(item["amount"])}}})
 
         planned_kind = planned_intent(question)
         if planned_kind:
@@ -1557,8 +1650,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"error": "Informe nome, valor-alvo, progresso e data válidos."}, 400)
             goal_id = int(goal_match.group(1))
             with connect() as db:
+                old = db.execute("SELECT title FROM goals WHERE id=? AND user_id=?", (goal_id, uid)).fetchone()
                 db.execute("UPDATE goals SET title=?,target=?,saved=?,due_on=? WHERE id=? AND user_id=?",
                            (*values, goal_id, uid))
+                if old and old["title"] != values[0]:
+                    db.execute("UPDATE transactions SET title=? WHERE user_id=? AND category='Metas' AND title=?",
+                               (f"Meta: {values[0]}"[:100], uid, f"Meta: {old['title']}"[:100]))
                 row = db.execute("SELECT * FROM goals WHERE id=? AND user_id=?", (goal_id, uid)).fetchone()
             if row is None:
                 return self.send_json({"error": "Meta não encontrada."}, 404)
