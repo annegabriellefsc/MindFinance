@@ -562,11 +562,9 @@ a {
 .auth-card form>.button {
   margin-top: 4px
 }
-/* Etapa escondida do "Esqueci minha senha" */
 .auth-card form[hidden] {
   display: none;
 }
-/* Link "Esqueci minha senha" abaixo do campo de senha */
 .forgot-link {
   display: block;
   margin: 6px 0 0 auto;
@@ -1182,8 +1180,6 @@ td.muted {
 .check-line input {
   accent-color: var(--accent)
 }
-/* A caixinha "Despesa fixa mensal" também tem a classe .field, que deixava o input com 100% de largura.
-   Aqui ela volta ao tamanho normal de uma caixa de seleção. */
 .check-line.field input,
 .modal .check-line.field input {
   flex: 0 0 18px;
@@ -1594,7 +1590,6 @@ html[data-accent="amber"] {
   
 }
 
-
 .app-header .main-nav {
   margin: 0 auto;
 }
@@ -1609,7 +1604,6 @@ html[data-accent="amber"] {
   color: var(--accent-light);
   border-color: var(--accent);
 }
-
 
 .demo-notice {
   display: flex;
@@ -1662,7 +1656,6 @@ html[data-theme="light"] .button.danger {
   color: #b13c4b;
   border-color: #e8c6ca;
 }
-
 
 @media (max-width: 680px) {
   .brand-image {
@@ -1721,8 +1714,6 @@ html[data-theme="light"] .button.danger {
     display: none;
   }
 }
-
-
 
 .assistant-widget {
   position: fixed;
@@ -1842,7 +1833,6 @@ html[data-theme="light"] .button.danger {
   font-size: 12px;
   line-height: 1.55;
 }
-/* Botões Confirmar/Cancelar quando a Mindi sugere um lançamento */
 .assistant-confirm {
   display: flex;
   gap: 8px;
@@ -1931,7 +1921,6 @@ html[data-theme="light"] .button.danger {
     padding: 10px 14px;
   }
 }
-
 
 .logged-shell {
   width: calc(100% - 74px);
@@ -2123,7 +2112,6 @@ html[data-theme="light"] .button.danger {
   }
 }
 
-
 .app-sidebar {
   width: 60px;
   border: 0;
@@ -2206,7 +2194,6 @@ html[data-theme="light"] .button.danger {
   }
 }
 
-
 .logged-shell {
   transition: margin-left .2s ease, width .2s ease;
 }
@@ -2220,8 +2207,6 @@ html[data-theme="light"] .button.danger {
     grid-template-columns: 1fr;
   }
 }
-/* Celular: o conteúdo usa a largura toda. O menu fica só no botão de três barras
-   (no topo, junto do cabeçalho) e, quando aberto, aparece por cima do conteúdo como uma gaveta. */
 @media (max-width: 680px) {
   .logged-shell,
   .app-sidebar.is-expanded + .logged-shell {
@@ -2231,8 +2216,7 @@ html[data-theme="light"] .button.danger {
   .app-sidebar,
   .app-sidebar:hover,
   .app-sidebar:focus-within {
-    position: absolute; /* fechado: rola junto com a página, sem cobrir os cartões */
-    bottom: auto;
+    position: absolute;    bottom: auto;
     width: 60px;
     height: 64px;
   }
@@ -2247,7 +2231,6 @@ html[data-theme="light"] .button.danger {
   .main {
     width: calc(100% - 24px);
   }
-  /* Título em cima e botão ("Novo lançamento", "Nova meta"...) embaixo, sem espremer o botão */
   .heading-row {
     flex-direction: column;
     align-items: flex-start;
@@ -2255,12 +2238,10 @@ html[data-theme="light"] .button.danger {
   .heading-row > .button {
     flex-shrink: 0;
     padding: 10px 14px;
-    font-size: 12px; /* com o botão embaixo do título há espaço para o texto inteiro */
-  }
+    font-size: 12px;  }
   .heading-row > .button::first-letter {
     font-size: inherit;
   }
-  /* Tabelas de lançamentos: some a coluna Categoria (o ícone colorido já indica) para o valor caber na tela */
   .table-wrap th:nth-child(2),
   .table-wrap td:nth-child(2) {
     display: none;
@@ -2270,10 +2251,8 @@ html[data-theme="light"] .button.danger {
     padding-inline: 5px;
   }
   .table-wrap td:first-child {
-    white-space: normal; /* descrição longa quebra linha em vez de empurrar o valor */
-  }
+    white-space: normal;  }
 }
-/* Celulares pequenos: topo da página inicial mais compacto */
 @media (max-width: 400px) {
   .landing-header .brand-image {
     width: 78px;
@@ -2283,10 +2262,8 @@ html[data-theme="light"] .button.danger {
     white-space: nowrap;
   }
   .landing-actions .button span {
-    display: none; /* tira a setinha "→" do botão Criar conta */
-  }
+    display: none;  }
 }
-
 
 .logged-shell .app-header {
   position: relative;
@@ -2338,7 +2315,6 @@ html[data-theme="light"] .auth-header .brand-image {
     right: 8px;
   }
 }
-
 
 html[data-theme="light"] {
   --muted: #625d6b;
@@ -2525,7 +2501,6 @@ html[data-theme="light"] .auth-header {
     height: 28px;
   }
 }
-
 
 .flow-card {
   margin-bottom: 13px;
@@ -2848,7 +2823,6 @@ html[data-theme="light"] .auth-header {
     font-size: 8px;
   }
 }
-
 
 .landing-scroll-progress {
   position: fixed;

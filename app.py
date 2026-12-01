@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import hashlib
 import hmac
 import io
@@ -10,7 +8,6 @@ import difflib
 import re
 import secrets
 import smtplib
-import sqlite3
 import time
 import unicodedata
 from decimal import Decimal
@@ -24,10 +21,6 @@ from urllib.parse import unquote, urlparse
 import mysql.connector
 from mysql.connector import IntegrityError
 
-# ---------- Configurações ----------
-# No computador, os dados vêm do config.py.
-# Na hospedagem (Vercel) não existe config.py: os dados vêm das "variáveis de ambiente",
-# cadastradas no painel do Vercel. Assim nenhuma senha fica no GitHub.
 try:
     import config as local_config
 except ImportError:
@@ -51,23 +44,16 @@ class config:
     SMTP_FROM = setting("SMTP_FROM")
 
 
-# O Vercel cria algumas dessas variáveis automaticamente; qualquer uma indica que estamos lá.
 ON_VERCEL = any(os.environ.get(name) for name in ("VERCEL", "VERCEL_ENV", "VERCEL_REGION", "AWS_LAMBDA_FUNCTION_NAME"))
-# Na internet (HTTPS) o cookie de login só deve trafegar por conexão segura.
 COOKIE_FLAGS = "Path=/; HttpOnly; SameSite=Lax" + ("; Secure" if ON_VERCEL else "")
 
 BASE = Path(__file__).resolve().parent
 DATA = BASE / "dados"
-SQLITE_DB = DATA / "mindfinance.db"
 SECRET_FILE = DATA / ".secret"
 PORT = int(os.environ.get("MINDFINANCE_PORT", "8000"))
-# Categorias aceitas para cada tipo de lançamento (as mesmas do script.js).
 EXPENSE_CATEGORIES = ["Moradia", "Mercado", "Transporte", "Assinaturas", "Lazer", "Saúde", "Educação", "Outros"]
 INCOME_CATEGORIES = ["Salário", "Extra", "Outros"]
-# Maior valor que cabe numa coluna DECIMAL(12,2).
 MAX_AMOUNT = 9_999_999_999.99
-# Somente estes arquivos podem ser abertos pelo navegador.
-# Assim config.py (senha do banco) e dados/.secret (chave das sessões) ficam protegidos.
 PUBLIC_FILES = {"/index.html", "/style.css", "/script.js"}
 IMAGES = BASE / "imagens"
 MIME_TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -75,12 +61,10 @@ MIME_TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=ut
 
 
 def current_month():
-    # Calculado a cada pedido, para não ficar preso no mês em que o servidor foi iniciado.
     return date.today().strftime("%Y-%m")
 
 
 def read_amount(value):
-    """Converte um valor em dinheiro. Retorna None se não for um número válido."""
     try:
         amount = float(value)
     except (TypeError, ValueError):
@@ -89,76 +73,54 @@ def read_amount(value):
         return None
     return round(amount, 2)
 
-# Chave que assina os cookies de login.
-# Na hospedagem ela vem da variável MINDFINANCE_SECRET (lá não dá para gravar arquivos).
-# No computador ela fica salva em dados/.secret.
 REQUIRED_ON_VERCEL = ["MYSQL_HOST", "MYSQL_PORT", "MYSQL_USER", "MYSQL_PASSWORD", "MYSQL_DATABASE", "MINDFINANCE_SECRET"]
-# Variáveis que faltam no painel do Vercel. Em vez de "quebrar" a função, o site avisa quais são.
 MISSING_SETTINGS = [name for name in REQUIRED_ON_VERCEL if not os.environ.get(name)] if ON_VERCEL else []
 
-if os.environ.get("MINDFINANCE_SECRET"):
-    SECRET = os.environ["MINDFINANCE_SECRET"].encode()
-elif ON_VERCEL:
-    SECRET = b""  # sem a variável, nenhuma rota da API funciona (veja run_safely)
-else:
-    try:
-        DATA.mkdir(exist_ok=True)
-        if SECRET_FILE.exists():
-            SECRET = SECRET_FILE.read_bytes()
-        else:
-            SECRET = secrets.token_bytes(32)
-            SECRET_FILE.write_bytes(SECRET)
-    except OSError:
-        # Disco somente leitura (hospedagem sem a variável MINDFINANCE_SECRET): avisa em vez de quebrar.
-        SECRET = b""
-        ON_VERCEL = True
-        MISSING_SETTINGS = [name for name in REQUIRED_ON_VERCEL if not os.environ.get(name)]
+SECRET = os.environ.get("MINDFINANCE_SECRET", "").encode()
+if not SECRET and not ON_VERCEL:
+    DATA.mkdir(exist_ok=True)
+    if not SECRET_FILE.exists():
+        SECRET_FILE.write_bytes(secrets.token_bytes(32))
+    SECRET = SECRET_FILE.read_bytes()
 
 
-def password_hash(password: str, salt: bytes | None = None) -> str:
+def password_hash(password, salt=None):
     salt = salt or secrets.token_bytes(16)
     digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 180_000)
     return salt.hex() + "$" + digest.hex()
 
 
-def verify_password(password: str, stored: str) -> bool:
+def verify_password(password, stored):
     salt_hex, _, _ = stored.partition("$")
     return hmac.compare_digest(password_hash(password, bytes.fromhex(salt_hex)), stored)
 
 
-# ---------- Confirmação de e-mail ----------
-CODE_MINUTES = 15        # tempo de validade do código
-CODE_MAX_ATTEMPTS = 5    # tentativas erradas antes de precisar de um código novo
-CODE_RESEND_SECONDS = 60 # espera mínima para reenviar
+CODE_MINUTES = 15
+CODE_MAX_ATTEMPTS = 5
+CODE_RESEND_SECONDS = 60
 
 
-def code_hash(code: str) -> str:
-    # O código não é guardado puro no banco, só o seu "hash" (como fazemos com a senha).
+def code_hash(code):
     return hmac.new(SECRET, code.encode(), hashlib.sha256).hexdigest()
 
 
 def send_email(to_address, subject, text):
-    """Envia um e-mail pelo SMTP configurado em config.py.
-    Se o SMTP não estiver configurado, mostra a mensagem no terminal do servidor (modo de teste)."""
-    smtp_user = getattr(config, "SMTP_USER", "")
+    smtp_user = config.SMTP_USER
     if not smtp_user:
         print(f"\n[E-MAIL DE TESTE - configure o SMTP em config.py]\nPara: {to_address}\n{text}\n")
         return
     message = EmailMessage()
     message["Subject"] = subject
-    message["From"] = getattr(config, "SMTP_FROM", "") or smtp_user
+    message["From"] = config.SMTP_FROM or smtp_user
     message["To"] = to_address
     message.set_content(text)
-    with smtplib.SMTP(getattr(config, "SMTP_HOST", "smtp.gmail.com"), getattr(config, "SMTP_PORT", 587), timeout=15) as smtp:
+    with smtplib.SMTP(config.SMTP_HOST, config.SMTP_PORT, timeout=15) as smtp:
         smtp.starttls()
         smtp.login(smtp_user, config.SMTP_PASSWORD)
         smtp.send_message(message)
 
 
 def send_verification_code(db, user, reset=False):
-    """Gera um código de 6 dígitos, salva o hash no banco e envia para o e-mail da conta.
-    reset=True muda o texto do e-mail para recuperação de senha.
-    Retorna False se um código acabou de ser enviado (para evitar spam)."""
     now = int(time.time())
     sent_at = (user.get("verify_expires") or 0) - CODE_MINUTES * 60
     if user.get("verify_code") and now - sent_at < CODE_RESEND_SECONDS:
@@ -180,7 +142,6 @@ def send_verification_code(db, user, reset=False):
 
 
 def check_code(db, user, code):
-    """Confere o código digitado. Retorna uma mensagem de erro, ou None se estiver certo."""
     if not user or not user["verify_code"]:
         return "Não há código pendente para este e-mail. Peça um novo código."
     if user["verify_attempts"] >= CODE_MAX_ATTEMPTS or user["verify_expires"] < time.time():
@@ -246,52 +207,7 @@ def create_database():
         connection.close()
 
 
-def migrate_sqlite():
-    if not SQLITE_DB.exists():
-        return
-    old_db = sqlite3.connect(SQLITE_DB)
-    old_db.row_factory = sqlite3.Row
-    try:
-        old_tables = {row["name"] for row in old_db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        if "users" not in old_tables:
-            return
-        old_users = old_db.execute("SELECT * FROM users").fetchall()
-        with connect() as db:
-            user_count = db.execute("SELECT COUNT(*) AS total FROM users").fetchone()["total"]
-            if user_count:
-                return
-            for user in old_users:
-                user_data = dict(user)
-                db.execute(
-                    "INSERT INTO users(id,name,email,password,salary,theme,accent,session_version,created_at,email_verified) "
-                    "VALUES(?,?,?,?,?,?,?,?,?,1)",
-                    (user_data["id"], user_data["name"], user_data["email"], user_data["password"],
-                     user_data["salary"], user_data.get("theme", "dark"), user_data.get("accent", "violet"),
-                     user_data.get("session_version", 0), user_data.get("created_at")),
-                )
-            if "transactions" in old_tables:
-                old_transactions = old_db.execute("SELECT * FROM transactions").fetchall()
-                for transaction in old_transactions:
-                    item = dict(transaction)
-                    db.execute(
-                        "INSERT INTO transactions(id,user_id,title,category,kind,amount,happened_on,recurring,created_at) "
-                        "VALUES(?,?,?,?,?,?,?,?,?)",
-                        (item["id"], item["user_id"], item["title"], item["category"], item["kind"],
-                         item["amount"], item["happened_on"], item.get("recurring", 0), item.get("created_at")),
-                    )
-            if "goals" in old_tables:
-                old_goals = old_db.execute("SELECT * FROM goals").fetchall()
-                for goal in old_goals:
-                    item = dict(goal)
-                    db.execute(
-                        "INSERT INTO goals(id,user_id,title,target,saved,due_on) VALUES(?,?,?,?,?,?)",
-                        (item["id"], item["user_id"], item["title"], item["target"], item.get("saved", 0), item.get("due_on")),
-                    )
-    finally:
-        old_db.close()
-
-
-def reset_demo(db, uid: int):
+def reset_demo(db, uid):
     today = date.today()
     db.execute("DELETE FROM transactions WHERE user_id=?", (uid,))
     db.execute("DELETE FROM goals WHERE user_id=?", (uid,))
@@ -308,7 +224,7 @@ def reset_demo(db, uid: int):
         ("Conta de luz", "Moradia", "expense", 185, 14, 1),
     ]
     for title, category, kind, amount, day, recurring in examples:
-        happened = today.replace(day=min(day, 28)).isoformat()
+        happened = today.replace(day=min(day, today.day)).isoformat()
         db.execute("INSERT INTO transactions(user_id,title,category,kind,amount,happened_on,recurring) VALUES(?,?,?,?,?,?,?)",
                    (uid, title, category, kind, amount, happened, recurring))
     db.execute("INSERT INTO goals(user_id,title,target,saved,due_on) VALUES(?,?,?,?,?)",
@@ -362,35 +278,14 @@ def init_db(reset_demo_data=True):
     with connect() as db:
         for table in tables:
             db.execute(table)
-        user_columns = db.execute(
-            "SELECT COLUMN_NAME AS name FROM information_schema.COLUMNS "
-            "WHERE TABLE_SCHEMA=? AND TABLE_NAME='users'",
-            (config.MYSQL_DATABASE,),
-        ).fetchall()
-        column_names = {row["name"] for row in user_columns}
-        if "session_version" not in column_names:
-            db.execute("ALTER TABLE users ADD COLUMN session_version INT NOT NULL DEFAULT 0")
-        if "email_verified" not in column_names:
-            # Banco antigo: cria as colunas da confirmação de e-mail.
-            db.execute("ALTER TABLE users ADD COLUMN email_verified TINYINT(1) NOT NULL DEFAULT 0, "
-                       "ADD COLUMN verify_code VARCHAR(64), ADD COLUMN verify_expires BIGINT, "
-                       "ADD COLUMN verify_attempts INT NOT NULL DEFAULT 0")
-            # Contas que já existiam antes desta função continuam entrando normalmente.
-            db.execute("UPDATE users SET email_verified=1")
-    migrate_sqlite()
-    with connect() as db:
         demo = db.execute("SELECT id FROM users WHERE email='demo@mindfinance.app'").fetchone()
-        if not demo:
+        if demo:
+            uid = demo["id"]
+        else:
             uid = db.execute(
                 "INSERT INTO users(name,email,password,salary,email_verified) VALUES(?,?,?,?,1)",
                 ("Conta Demonstração", "demo@mindfinance.app", password_hash("mindfinance"), 5200),
             ).lastrowid
-        else:
-            uid = demo["id"]
-        # A demonstração nunca pede código.
-        db.execute("UPDATE users SET email_verified=1 WHERE id=?", (uid,))
-        # Restaura os dados de exemplo quando a demo é criada ou quando o servidor local inicia.
-        # No Vercel o código "liga" várias vezes ao dia, então lá a demo só volta ao padrão no logout.
         if not demo or reset_demo_data:
             reset_demo(db, uid)
 
@@ -399,7 +294,6 @@ _db_ready = False
 
 
 def ensure_db():
-    """Prepara o banco uma vez por processo (no Vercel, na primeira requisição)."""
     global _db_ready
     if not _db_ready:
         init_db(reset_demo_data=False)
@@ -448,7 +342,6 @@ def mentions(text, *terms):
     return False
 
 
-# ---------- Conversa simples (cumprimentos, agradecimentos, despedidas) ----------
 GREETING_WORDS = {"oi", "oii", "oie", "oiee", "ola", "opa", "eai", "e", "ai", "hey", "hello", "salve",
                   "bom", "boa", "dia", "tarde", "noite"}
 COURTESY_WORDS = {"mindi", "tudo", "bem", "bom", "como", "vai", "voce", "esta", "ta", "td", "blz", "beleza", "e", "com"}
@@ -459,19 +352,15 @@ HELP_PHRASES = ("quem e voce", "quem e vc", "o que voce faz", "o que vc faz", "o
 
 
 def small_talk(question, first_name=None):
-    """Responde mensagens curtas de conversa (oi, obrigada, tchau...).
-    Retorna None quando a mensagem tem uma pergunta de verdade, para as outras funções responderem."""
     text = normalized_text(question)
     words = set(text.split())
     if not words:
         return None
-    hello = f"Oi, {first_name}!" if first_name else "Oi!"
-    if text.startswith("bom dia"):
-        hello = f"Bom dia, {first_name}!" if first_name else "Bom dia!"
-    elif text.startswith("boa tarde"):
-        hello = f"Boa tarde, {first_name}!" if first_name else "Boa tarde!"
-    elif text.startswith("boa noite"):
-        hello = f"Boa noite, {first_name}!" if first_name else "Boa noite!"
+    greeting = "Oi"
+    for opening in ("bom dia", "boa tarde", "boa noite"):
+        if text.startswith(opening):
+            greeting = opening.capitalize()
+    hello = f"{greeting}, {first_name}!" if first_name else f"{greeting}!"
 
     if first_name:
         intro = ("Eu sou a Mindi, a assistente do MindFinance. Posso tirar dúvidas sobre o site, resumir seus gastos "
@@ -480,7 +369,6 @@ def small_talk(question, first_name=None):
         intro = ("Eu sou a Mindi, a assistente do MindFinance. Posso explicar como o site funciona e dar dicas sobre "
                  "orçamento, gastos e metas. Para eu consultar seus próprios dados, é só entrar na sua conta. 😊")
 
-    # A mensagem só tem palavras de cumprimento/cortesia? (ex.: "oi", "olá mindi, tudo bem?")
     if words & GREETING_WORDS and words <= GREETING_WORDS | COURTESY_WORDS:
         doing_well = " Tudo bem por aqui, obrigada por perguntar!" if words & {"tudo", "como", "beleza", "blz"} else ""
         return f"{hello}{doing_well} {intro}"
@@ -611,7 +499,6 @@ def public_assistant_answer(question):
     )
 
 
-# Palavras que a Mindi associa a cada categoria de despesa.
 CATEGORY_ALIASES = {
     "Moradia": ("moradia", "casa", "aluguel", "luz", "agua", "condominio"),
     "Mercado": ("mercado", "supermercado", "comida", "alimentacao", "padaria"),
@@ -623,18 +510,14 @@ CATEGORY_ALIASES = {
     "Outros": ("outros", "outro"),
 }
 
-# ---------- Mindi registrando lançamentos ----------
-# Verbos que indicam um pedido de ação ("registra uma despesa de 50 no mercado").
 ACTION_WORDS = ("coloca", "coloque", "adiciona", "adicione", "registra", "registre", "lanca", "lance",
                 "anota", "anote", "inclui", "inclua", "cria", "crie", "gastei", "paguei", "comprei",
                 "recebi", "ganhei", "guardei", "depositei")
-# Palavras de pergunta: "como adiciono uma despesa?" é dúvida sobre o site, não um pedido.
 QUESTION_WORDS = ("como", "onde", "qual", "quais", "quanto", "posso", "consigo", "da pra", "e possivel")
 INCOME_WORDS = ("receita", "recebi", "ganhei", "renda", "salario", "freelance", "freela", "extra", "bico")
 
 
 def assistant_action(question):
-    """Retorna "goal" (pedido sobre metas), "entry" (pedido de lançamento) ou None (pergunta comum)."""
     text = normalized_text(question)
     if not mentions(text, *ACTION_WORDS) or mentions(text, *QUESTION_WORDS):
         return None
@@ -643,12 +526,10 @@ def assistant_action(question):
     return "entry"
 
 
-# Datas escritas na frase: "11/11", "11/11/2026", "dia 11" ou "dia 11/11".
 DATE_PATTERN = re.compile(r"\b(?:dia\s+)?(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?\b|\bdia\s+(\d{1,2})\b", re.IGNORECASE)
 
 
 def parse_date(question):
-    """Descobre a data do lançamento na frase. Sem data, usa hoje."""
     today = date.today()
     text = normalized_text(question)
     if mentions(text, "anteontem"):
@@ -660,26 +541,22 @@ def parse_date(question):
         return today
     day_text, month_text, year_text, only_day = match.groups()
     try:
-        if only_day:  # "dia 11" = dia 11 do mês atual
+        if only_day:
             found = today.replace(day=int(only_day))
         else:
             year = int(year_text) if year_text else today.year
             if year < 100:
-                year += 2000  # "11/11/26" -> 2026
+                year += 2000
             found = date(year, int(month_text), int(day_text))
-        # Sem ano escrito e a data ainda não chegou (ex.: "28/12" em novembro): é do ano passado.
         if found > today and not year_text and not only_day:
             found = found.replace(year=found.year - 1)
     except ValueError:
-        return None  # data impossível, como 31/02
+        return None
     return found
 
 
 def parse_brl(question):
-    """Encontra o valor em reais na frase: 50, 50,90, 1.200 ou R$ 1.200,00.
-    As datas são retiradas antes, para "dia 11/11" não virar R$ 11,00."""
     text = DATE_PATTERN.sub(" ", question)
-    # Prefere o número que vem junto de "R$" ou de "reais".
     match = (re.search(r"r\$\s*(\d[\d.,]*)", text, re.IGNORECASE)
              or re.search(r"(\d[\d.,]*)\s*(?:reais|real|conto)", text, re.IGNORECASE)
              or re.search(r"(\d[\d.,]*)", text))
@@ -694,7 +571,6 @@ def parse_brl(question):
 
 
 def draft_transaction(question):
-    """Monta um rascunho de lançamento a partir da frase. Nada é salvo aqui."""
     amount = parse_brl(question)
     if not amount:
         return None
@@ -734,8 +610,6 @@ def personal_assistant_answer(question, user, transactions, goals):
     expenses = [item for item in transactions if item["kind"] == "expense"]
     incomes = [item for item in transactions if item["kind"] == "income"]
     expense_total = sum(float(item["amount"]) for item in expenses)
-    # Mesma regra da Visão geral: o salário do perfil conta todo mês,
-    # a não ser que já exista um lançamento na categoria "Salário" no mês.
     has_salary_entry = any(item["category"] == "Salário" for item in incomes)
     fixed_salary = 0 if has_salary_entry else float(user["salary"] or 0)
     income_total = sum(float(item["amount"]) for item in incomes) + fixed_salary
@@ -830,7 +704,6 @@ def personal_assistant_answer(question, user, transactions, goals):
 
 
 def read_date(value):
-    """Aceita somente datas no formato AAAA-MM-DD. Retorna None se for inválida."""
     text = str(value or "")
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
         return None
@@ -842,7 +715,6 @@ def read_date(value):
 
 
 def read_transaction(data):
-    """Valida os campos de um lançamento. Retorna uma tupla pronta para o banco ou None."""
     title = str(data.get("title", "")).strip()[:100]
     kind = str(data.get("kind", "expense"))
     category = str(data.get("category", "Outros")).strip()
@@ -853,13 +725,11 @@ def read_transaction(data):
         return None
     if not amount or not happened:
         return None
-    # Só despesas podem ser marcadas como fixas mensais.
     recurring = bool(data.get("recurring")) and kind == "expense"
     return title, category, kind, amount, happened, int(recurring)
 
 
 def read_goal(data):
-    """Valida os campos de uma meta. Retorna uma tupla pronta para o banco ou None."""
     title = str(data.get("title", "")).strip()[:100]
     target = read_amount(data.get("target"))
     saved = read_amount(data.get("saved") or 0)
@@ -926,7 +796,6 @@ class Handler(BaseHTTPRequestHandler):
         return f"mf_session={message}.{signature}; {COOKIE_FLAGS}; Max-Age=2592000"
 
     def send_code_for(self, uid):
-        """Envia o código de confirmação. Retorna "sent", "wait" (enviado há pouco) ou "failed"."""
         try:
             with connect() as db:
                 user = db.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
@@ -949,8 +818,6 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"error": "Faça login para continuar."}, 401)
         return uid
 
-    # Cada método HTTP passa por run_safely: se acontecer um erro inesperado
-    # (por exemplo, o MySQL parar), o navegador recebe uma mensagem em vez de ficar sem resposta.
     def do_GET(self):
         self.run_safely(self.handle_get)
 
@@ -961,7 +828,6 @@ class Handler(BaseHTTPRequestHandler):
         self.run_safely(self.handle_patch)
 
     def health(self):
-        """Página de diagnóstico: diz se as configurações existem (sem mostrar valores) e se o banco conecta."""
         report = {"vercel": ON_VERCEL, "variaveis_faltando": MISSING_SETTINGS, "banco": "não testado"}
         if not MISSING_SETTINGS:
             try:
@@ -973,12 +839,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def run_safely(self, handler):
         try:
-            if urlparse(self.path).path == "/api/health":
+            path = urlparse(self.path).path
+            if path == "/api/health":
                 return self.health()
-            if MISSING_SETTINGS and urlparse(self.path).path.startswith("/api/"):
-                return self.send_json({"error": "Configure no Vercel as variáveis: " + ", ".join(MISSING_SETTINGS)}, 500)
-            if urlparse(self.path).path.startswith("/api/"):
-                ensure_db()  # no computador já foi feito ao iniciar; no Vercel acontece no 1º acesso
+            if path.startswith("/api/"):
+                if MISSING_SETTINGS:
+                    return self.send_json({"error": "Configure no Vercel as variáveis: " + ", ".join(MISSING_SETTINGS)}, 500)
+                ensure_db()
             handler()
         except Exception as error:
             print(f"Erro ao atender {self.command} {self.path}: {error}")
@@ -991,8 +858,6 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/":
             path = "/index.html"
         target = (BASE / path.lstrip("/")).resolve()
-        # Libera só os arquivos da lista ou o que está dentro da pasta imagens/.
-        # O caminho é conferido depois do resolve() para bloquear truques como /imagens/../config.py.
         allowed = path in PUBLIC_FILES or IMAGES in target.parents
         if not allowed or not target.is_file():
             return self.send_error(404)
@@ -1030,7 +895,7 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         try:
             data = self.body()
-        except ValueError:  # json.JSONDecodeError também é um ValueError
+        except ValueError:
             return self.send_json({"error": "Confira os dados enviados."}, 400)
         if path == "/api/assistant":
             return self.assistant(data)
@@ -1041,7 +906,6 @@ class Handler(BaseHTTPRequestHandler):
             salary = read_amount(data.get("salary") or 0)
             if len(name) < 2 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) or len(password) < 6 or salary is None:
                 return self.send_json({"error": "Informe nome, e-mail válido, salário e senha com pelo menos 6 caracteres."}, 400)
-            # A coluna email é UNIQUE: se já existir uma conta (confirmada ou não), o MySQL recusa.
             try:
                 with connect() as db:
                     uid = db.execute("INSERT INTO users(name,email,password,salary) VALUES(?,?,?,?)",
@@ -1051,7 +915,6 @@ class Handler(BaseHTTPRequestHandler):
                                    (uid, "Salário mensal", "Salário", "income", salary, date.today().isoformat(), 0))
             except IntegrityError:
                 return self.send_json({"error": "Este e-mail já está cadastrado. Entre na sua conta."}, 409)
-            # A conta fica salva, mas só pode ser usada depois de confirmar o código.
             sent = self.send_code_for(uid)
             return self.send_json(self.verify_payload(email, sent), 201)
         if path == "/api/login":
@@ -1061,7 +924,6 @@ class Handler(BaseHTTPRequestHandler):
             if not user or not verify_password(str(data.get("password", "")), user["password"]):
                 return self.send_json({"error": "E-mail ou senha incorretos."}, 401)
             if not user["email_verified"]:
-                # Senha certa, mas o e-mail ainda não foi confirmado: manda um código novo.
                 sent = self.send_code_for(user["id"])
                 return self.send_json(self.verify_payload(email, sent), 403)
             return self.send_json({"ok": True}, headers={"Set-Cookie": self.set_session(user["id"])})
@@ -1077,16 +939,13 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"error": error}, 400)
                 db.execute("UPDATE users SET email_verified=1, verify_code=NULL, verify_expires=NULL, verify_attempts=0 WHERE id=?",
                            (user["id"],))
-            # E-mail confirmado: já entra na conta.
             return self.send_json({"ok": True}, headers={"Set-Cookie": self.set_session(user["id"])})
         if path == "/api/forgot-password":
-            # 1ª etapa do "Esqueci minha senha": envia um código para o e-mail.
             email = str(data.get("email", "")).strip().lower()
-            # A resposta é sempre a mesma, exista ou não a conta, para ninguém descobrir quais e-mails estão cadastrados.
             message = f"Se {email} estiver cadastrado, enviamos um código de 6 dígitos. Confira também o spam."
             with connect() as db:
                 user = db.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
-            if user and email != "demo@mindfinance.app":  # a senha da demonstração não pode ser trocada
+            if user and email != "demo@mindfinance.app":
                 try:
                     with connect() as db:
                         send_verification_code(db, user, reset=True)
@@ -1095,7 +954,6 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"error": "Não conseguimos enviar o e-mail agora. Tente novamente em instantes."}, 503)
             return self.send_json({"ok": True, "message": message})
         if path == "/api/reset-password":
-            # 2ª etapa: confere o código e grava a senha nova.
             email = str(data.get("email", "")).strip().lower()
             code = re.sub(r"\D", "", str(data.get("code", "")))
             password = str(data.get("password", ""))
@@ -1106,8 +964,6 @@ class Handler(BaseHTTPRequestHandler):
                 error = check_code(db, user, code)
                 if error:
                     return self.send_json({"error": error}, 400)
-                # Grava o hash da nova senha. O código também prova que o e-mail é da pessoa, então ele fica confirmado.
-                # session_version+1 encerra o login em outros aparelhos que usavam a senha antiga.
                 db.execute("UPDATE users SET password=?, email_verified=1, verify_code=NULL, verify_expires=NULL, "
                            "verify_attempts=0, session_version=session_version+1 WHERE id=?",
                            (password_hash(password), user["id"]))
@@ -1150,7 +1006,6 @@ class Handler(BaseHTTPRequestHandler):
         if not question:
             return self.send_json({"error": "Escreva uma pergunta para a Mindi."}, 400)
 
-        # 0) Conversa simples: oi, obrigada, tchau... (com o primeiro nome, se a pessoa estiver logada)
         first_name = None
         if data.get("requires_account"):
             uid = self.user_id()
@@ -1158,13 +1013,11 @@ class Handler(BaseHTTPRequestHandler):
                 with connect() as db:
                     row = db.execute("SELECT name, email FROM users WHERE id=?", (uid,)).fetchone()
                 if row:
-                    # Na demonstração o nome é "Conta Demonstração"; "Oi, Conta!" ficaria estranho.
                     first_name = "visitante" if row["email"] == "demo@mindfinance.app" else row["name"].split()[0]
         chat = small_talk(question, first_name)
         if chat:
             return self.send_json({"answer": chat})
 
-        # 1) Pedidos de ação ("registra uma despesa de 50 no mercado").
         action = assistant_action(question)
         if action == "goal":
             return self.send_json({"answer": (
@@ -1182,11 +1035,8 @@ class Handler(BaseHTTPRequestHandler):
                     "Não encontrei o valor. Tente, por exemplo: “registra uma despesa de 50 reais no mercado” "
                     "ou “recebi 300 de freelance”."
                 )})
-            # A Mindi só devolve um rascunho. O lançamento é salvo apenas quando a pessoa confirma,
-            # pela mesma rota /api/transactions usada no formulário (com as mesmas validações).
             return self.send_json({"answer": draft_message(draft), "draft": draft})
 
-        # 2) Dúvidas sobre como usar o site.
         site_answer = site_help_answer(question)
         if site_answer:
             return self.send_json({"answer": site_answer})
@@ -1267,7 +1117,6 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class _FakeSocket:
-    """Imita uma conexão de rede para reaproveitar a classe Handler fora do servidor."""
 
     def __init__(self, request_bytes):
         self.request = io.BytesIO(request_bytes)
@@ -1281,8 +1130,6 @@ class _FakeSocket:
 
 
 def app(environ, start_response):
-    """Entrada no formato WSGI, usada pelo Vercel quando a predefinição do projeto é "Python".
-    Monta o pedido HTTP, passa para a mesma classe Handler e devolve a resposta."""
     path = environ.get("PATH_INFO", "/") or "/"
     if environ.get("QUERY_STRING"):
         path += "?" + environ["QUERY_STRING"]
@@ -1299,7 +1146,6 @@ def app(environ, start_response):
 
     head, _, response_body = connection.response.getvalue().partition(b"\r\n\r\n")
     status_line, *header_lines = head.decode("iso-8859-1").split("\r\n")
-    # Cabeçalhos de conexão (ex.: "Connection: close" das páginas 404) não são permitidos no WSGI.
     hop_by_hop = {"connection", "keep-alive", "transfer-encoding", "upgrade"}
     headers = [tuple(line.split(": ", 1)) for line in header_lines
                if ": " in line and line.split(":", 1)[0].lower() not in hop_by_hop]
@@ -1307,8 +1153,6 @@ def app(environ, start_response):
     return [response_body]
 
 
-# O servidor só inicia quando o arquivo é executado diretamente (py app.py).
-# Isso permite importar as funções em testes sem abrir o servidor.
 if __name__ == "__main__":
     try:
         init_db()

@@ -22,8 +22,10 @@ Site para organização financeira pessoal, desenvolvido como projeto acadêmico
 | `config.example.py` | Modelo para configurar outro computador. |
 | `requirements.txt` | Conector Python necessário para acessar o MySQL. |
 | `imagens/` | Logo e outros recursos visuais do site. |
-| `dados/` | Chave local usada para assinar as sessões. O banco agora fica no MySQL. |
+| `dados/` | Chave local usada para assinar as sessões (criada automaticamente). |
 | `iniciar.bat` | Inicializa o servidor e abre o site no navegador no Windows. |
+| `api/index.py` | Ponto de entrada usado pelo Vercel; reaproveita o `app.py`. |
+| `vercel.json` | Diz ao Vercel como montar o site publicado. |
 
 ## Configurar o MySQL
 
@@ -37,7 +39,7 @@ Site para organização financeira pessoal, desenvolvido como projeto acadêmico
 
 4. Abra `iniciar.bat`. O servidor cria o banco `mindfinance` e as tabelas na primeira execução.
 
-A conta usada precisa ter permissão para criar o banco. Se você já tinha dados em `dados/mindfinance.db`, o aplicativo copia usuários, lançamentos e metas para o MySQL na primeira inicialização. O arquivo SQLite original é mantido como cópia local. O arquivo `config.py` fica fora do Git para evitar publicar a senha.
+A conta usada precisa ter permissão para criar o banco. O arquivo `config.py` fica fora do Git para evitar publicar a senha.
 
 ## Confirmação de e-mail
 
@@ -95,7 +97,9 @@ As tabelas e a conta de demonstração são criadas sozinhas no primeiro acesso.
 | `PATCH /api/transactions/{id}` | Corrige um lançamento da conta autenticada. |
 | `PATCH /api/goals/{id}` | Atualiza uma meta da conta autenticada. |
 | `PATCH /api/settings` | Atualiza perfil, tema e cor de destaque. |
+| `POST /api/assistant` | Envia uma pergunta para a Mindi. |
 | `POST /api/logout` | Encerra a sessão atual. |
+| `GET /api/health` | Diagnóstico: mostra se as configurações existem e se o banco conecta. |
 
 ## Acesso para demonstração
 

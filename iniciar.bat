@@ -9,9 +9,6 @@ if %errorlevel%==0 (
   start "MindFinance - servidor" cmd /k "cd /d ""%~dp0"" && python app.py"
 )
 
-rem Espera o servidor responder (ate 30 segundos) antes de abrir o navegador.
-rem Usamos 127.0.0.1 em vez de localhost porque em alguns Windows "localhost"
-rem aponta primeiro para o IPv6 (::1), e o servidor escuta so no IPv4.
 echo Iniciando o MindFinance...
 set /a tentativas=0
 :esperar

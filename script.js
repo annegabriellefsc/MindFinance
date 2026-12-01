@@ -171,7 +171,7 @@ async function api(path, options = {}) {
       ? 'Abra o MindFinance em http://127.0.0.1:8000 usando iniciar.bat.'
       : 'Não foi possível concluir.');
     const error = new Error(message);
-    error.data = body; // ex.: { verify: true } quando o e-mail ainda não foi confirmado
+    error.data = body;
     throw error;
   }
   return body;
@@ -612,14 +612,12 @@ function authPage(mode = 'welcome') {
         method: 'POST',
         body: JSON.stringify(userData)
       });
-      // Cadastro novo: a conta foi salva, falta confirmar o e-mail.
       if (result.verify) {
         codePage(result.email, userData.password, result.message);
         return;
       }
       await loadApp();
     } catch (error) {
-      // Login de conta ainda não confirmada: o servidor enviou um código novo.
       if (error.data?.verify) {
         codePage(error.data.email, userData.password, error.message);
         return;
@@ -634,8 +632,6 @@ function authPage(mode = 'welcome') {
   bindBrandHome();
 }
 
-// Tela para digitar o código enviado por e-mail.
-// A senha fica só na memória desta tela, para o botão "Reenviar código" funcionar.
 function codePage(email, password, message) {
   app.innerHTML = `
     <main class="auth-page">
@@ -710,7 +706,6 @@ function codePage(email, password, message) {
     }
   });
 
-  // Reenviar = tentar entrar de novo; o servidor responde mandando um código novo.
   document.querySelector('#resend-code').addEventListener('click', async () => {
     errorMessage.textContent = '';
     try {
@@ -718,7 +713,7 @@ function codePage(email, password, message) {
         method: 'POST',
         body: JSON.stringify({ email, password })
       });
-      await loadApp(); // (só acontece se a conta já tiver sido confirmada)
+      await loadApp();
     } catch (error) {
       if (error.data?.verify) document.querySelector('#code-info').textContent = error.message;
       else errorMessage.textContent = error.message;
@@ -726,8 +721,6 @@ function codePage(email, password, message) {
   });
 }
 
-// "Esqueci minha senha" em duas etapas na mesma tela:
-// 1) informa o e-mail e recebe um código; 2) digita o código e a nova senha.
 function forgotPage(initialEmail = '') {
   app.innerHTML = `
     <main class="auth-page">
@@ -803,7 +796,7 @@ function forgotPage(initialEmail = '') {
     try {
       const result = await api('/api/forgot-password', { method: 'POST', body: JSON.stringify({ email }) });
       info.textContent = result.message;
-      emailForm.hidden = true;   // passa para a 2ª etapa
+      emailForm.hidden = true;
       resetForm.hidden = false;
       codeInput.focus();
     } catch (error) {
@@ -945,8 +938,6 @@ function assistantWidget(isLoggedIn = Boolean(state.user)) {
   </aside>`;
 }
 
-// Monta uma mensagem do chat. Se a Mindi sugeriu um lançamento (draft) que ainda
-// não foi respondido, mostra os botões Confirmar e Cancelar.
 function assistantMessageMarkup({ role, text, draft, draftStatus }, index) {
   const buttons = draft && !draftStatus ? `
     <div class="assistant-confirm">
@@ -978,12 +969,10 @@ function bindDraftButtons() {
   });
 }
 
-// Resposta aos botões Confirmar/Cancelar. Só ao confirmar o lançamento é enviado ao servidor,
-// pela mesma rota do formulário "Novo lançamento"; o servidor grava na conta da sessão atual.
 async function answerDraft(index, confirmed) {
   const message = state.assistantMessages[index];
   if (!message?.draft || message.draftStatus) return;
-  message.draftStatus = confirmed ? 'confirmado' : 'cancelado'; // evita salvar duas vezes
+  message.draftStatus = confirmed ? 'confirmado' : 'cancelado';
 
   if (!confirmed) {
     state.assistantMessages.push({ role: 'assistant', text: 'Tudo bem, não registrei nada.' });
@@ -1001,11 +990,11 @@ async function answerDraft(index, confirmed) {
       role: 'assistant',
       text: `Pronto! Registrei ${kind} de ${money(message.draft.amount)} em ${message.draft.category}. Se quiser mudar algo, é só abrir Lançamentos e clicar em Editar.`
     });
-    await refresh(); // recarrega os dados para o lançamento aparecer no painel
+    await refresh();
     renderAssistantMessages();
     notify('Lançamento salvo.');
   } catch (error) {
-    message.draftStatus = null; // permite tentar de novo
+    message.draftStatus = null;
     state.assistantMessages.push({ role: 'assistant', text: error.message });
     renderAssistantMessages();
   }
@@ -1073,7 +1062,6 @@ function bindAssistant() {
 
 function shell(content) {
   state.assistantUseAccount = true;
-  // A animação de rolagem é só da página inicial; desligamos ao entrar no painel.
   window.onscroll = null;
   window.onresize = null;
 
@@ -1149,7 +1137,6 @@ function shell(content) {
     }
   });
 
-  // No celular o menu abre por cima do conteúdo; tocar fora dele fecha.
   document.querySelector('.logged-shell').addEventListener('click', () => {
     if (window.innerWidth <= 680 && sidebar.classList.contains('is-expanded')) {
       sidebar.classList.remove('is-expanded');
@@ -1182,8 +1169,6 @@ function expenses() {
 function incomes() {
   return currentMonthTransactions().filter(t=>t.kind==='income')
 }
-// Salário fixo do perfil: entra como receita todo mês, sem precisar lançar de novo.
-// Se no mês já existir um lançamento na categoria "Salário", ele vale no lugar (para não contar duas vezes).
 function fixedSalaryThisMonth() {
   const hasSalaryEntry=incomes().some(t=>t.category==='Salário');
   return hasSalaryEntry?0:Number(state.user.salary||0)
@@ -1749,9 +1734,6 @@ function render() {
     state.periodMode=event.currentTarget.value;
     render()
   });
-  // Enquanto a pessoa digita o ano (2, 20, 202...), o navegador já avisa uma "mudança".
-  // Se a página fosse redesenhada nessa hora, o campo perderia o cursor no meio da digitação.
-  // Por isso só atualizamos quando o ano está completo (entre 1900 e 2100).
   const completeYear=value=> {
     const year=Number(String(value).slice(0,4));
     return /^\d{4}-/.test(value)&&year>=1900&&year<=2100
@@ -1820,8 +1802,6 @@ function setModal(id,html) {
   d.innerHTML=`<div class="modal-inner">${html}</div>`;
   d.showModal();
   d.querySelector('.modal-close').addEventListener('click',()=>d.close());
-  // Fecha ao clicar fora da janela. Usamos onclick para não acumular vários "listeners"
-  // a cada vez que o modal é aberto (e para continuar funcionando depois do primeiro clique).
   d.onclick=e=> {
     if(e.target===d)d.close()
   };
@@ -1897,7 +1877,6 @@ function profileModal() {
   d.querySelector('form').addEventListener('submit', async event => {
     event.preventDefault();
     const changes = normalizeMoneyFields(Object.fromEntries(new FormData(event.currentTarget)), ['salary']);
-    // Só fecha a janela se o servidor aceitar; assim o que foi digitado não se perde em caso de erro.
     if (await saveSettings(changes)) {
       d.close();
       notify('Perfil atualizado.');
