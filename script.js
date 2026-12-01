@@ -1640,7 +1640,7 @@ function profilePage() {
         style="background:${color}"
         title="${colorNames[key]}">
         <input type="radio" name="accent" value="${key}"
-          ${selected ? 'checked' : ''} aria-label="${key}">
+          ${selected ? 'checked' : ''} aria-label="${colorNames[key]}">
       </label>`;
   }).join('');
 

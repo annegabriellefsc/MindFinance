@@ -859,11 +859,15 @@ class Handler(BaseHTTPRequestHandler):
             path = "/index.html"
         target = (BASE / path.lstrip("/")).resolve()
         allowed = path in PUBLIC_FILES or IMAGES in target.parents
-        if not allowed or not target.is_file():
-            return self.send_error(404)
-        content = target.read_bytes()
-        mime = MIME_TYPES.get(target.suffix.lower(), "application/octet-stream")
-        self.send_response(200)
+        if allowed and target.is_file():
+            status = 200
+            content = target.read_bytes()
+            mime = MIME_TYPES.get(target.suffix.lower(), "application/octet-stream")
+        else:
+            status = 404
+            content = "Página não encontrada.".encode()
+            mime = "text/plain; charset=utf-8"
+        self.send_response(status)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(content)))
         self.end_headers()
