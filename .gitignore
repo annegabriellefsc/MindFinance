@@ -1,12 +1,9 @@
 # Senhas do MySQL e do e-mail (cada pessoa cria o seu a partir do config.example.py)
 config.py
 
-# Chave das sessões e banco antigo com dados de usuários
+# Chave das sessões, cópia do banco e banco antigo com dados de usuários
 dados/
 
 # Arquivos gerados pelo Python
 __pycache__/
 *.py[cod]
-
-# Cópia do banco exportada do MySQL (tem dados dos usuários)
-banco_mindfinance.sql
