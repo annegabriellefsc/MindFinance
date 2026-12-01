@@ -1283,7 +1283,7 @@ function recentTable(items,editable=false) {
   return`<div class="table-wrap"><table><thead><tr><th>Descrição</th><th>Categoria</th><th>Data</th><th style="text-align:right">Valor</th>${editable?'<th class="table-action">Ações</th>':''}</tr></thead><tbody>${txRows(items,editable)}</tbody></table></div>`
 }
 function goalsView(limit=2) {
-  const list=state.data.goals.slice(0,limit);
+  const list=activeGoals().slice(0,limit);
   if(!list.length)return`<div class="table-empty">Crie sua primeira meta para acompanhar o progresso.</div>`;
   return list.map(g=> {
     const pct=Math.min(100,Math.round(Number(g.saved)/Number(g.target)*100));
@@ -1336,7 +1336,7 @@ function overview() {
       ${stat('Saldo do mês', money(balance), '◒', 'Receitas menos despesas', balance >= 0 ? 'positive' : 'negative')}
       ${stat('Receitas do mês', money(income), '↙', salaryNote, 'positive')}
       ${stat('Despesas do mês', money(expense), '↗', `${expenses().length} ${expenses().length === 1 ? 'lançamento registrado' : 'lançamentos registrados'}`)}
-      ${stat('Metas ativas', String(state.data.goals.filter((goal) => Number(goal.saved) < Number(goal.target)).length), '◎', 'Seus planos em andamento')}
+      ${stat('Metas ativas', String(activeGoals().length), '◎', 'Seus planos em andamento')}
     </section>
 
     <section class="card flow-card">
@@ -1627,8 +1627,34 @@ function plannedPage() {
       <div class="table-wrap"><table><thead><tr><th>Descrição</th><th>Categoria</th><th>Vencimento</th><th style="text-align:right">Valor</th><th class="table-action">Ações</th></tr></thead><tbody>${plannedRows}</tbody></table></div>
     </article>`;
 }
+function activeGoals() {
+  return state.data.goals.filter(goal => !goal.done);
+}
+function finishedGoalCard(goal) {
+  const percent = Math.min(100, Math.round(goal.saved / goal.target * 100));
+  return `
+      <article class="card goal-card goal-finished">
+        <div class="card-head">
+          <span class="goal-icon">✓</span>
+          <button class="button ghost sm" type="button" data-reopen-goal="${goal.id}">Reabrir</button>
+        </div>
+        <div class="eyebrow">Meta concluída</div>
+        <h2 class="goal-card-title">${esc(goal.title)}</h2>
+        <div class="goal-top">
+          <strong>${money(goal.saved)}</strong>
+          <span>meta de ${money(goal.target)}</span>
+        </div>
+        <div class="progress goal-card-progress">
+          <span style="width:${percent}%"></span>
+        </div>
+        <div class="goal-meta">
+          <span>${percent}% alcançado</span>
+        </div>
+      </article>`;
+}
 function goalsPage() {
-  const cards = state.data.goals.map((goal) => {
+  const finished = state.data.goals.filter(goal => goal.done).map(finishedGoalCard).join('');
+  const cards = activeGoals().map((goal) => {
     const percent = Math.min(100, Math.round(goal.saved / goal.target * 100));
     const days = goal.due_on
       ? Math.ceil((new Date(`${goal.due_on}T12:00:00`) - new Date()) / 86400000)
@@ -1659,6 +1685,7 @@ function goalsPage() {
           <div class="goal-buttons">
             <button class="button sm" type="button" data-deposit-goal="${goal.id}">＋ Guardar</button>
             <button class="button ghost sm" type="button" data-edit-goal="${goal.id}">Editar</button>
+            <button class="button ghost sm" type="button" data-finish-goal="${goal.id}">Finalizar</button>
           </div>
         </div>
         <div class="eyebrow">${daysText}</div>
@@ -1700,7 +1727,8 @@ function goalsPage() {
     </div>
     <section class="bottom-grid">
       ${cards || emptyMessage}
-    </section>`;
+    </section>
+    ${finished ? `<h2 class="goals-finished-title">Metas concluídas</h2><section class="bottom-grid">${finished}</section>` : ''}`;
 }
 function profilePage() {
   const themeOptions = `
@@ -1867,6 +1895,14 @@ function render() {
     if (item) plannedModal(item);
   }));
   document.querySelectorAll('[data-delete-planned]').forEach(button => button.addEventListener('click', () => plannedAction(button.dataset.deletePlanned, 'delete')));
+  document.querySelectorAll('[data-finish-goal]').forEach(button => button.addEventListener('click', () => {
+    const goal = state.data.goals.find(item => String(item.id) === button.dataset.finishGoal);
+    if (goal && confirm(`Finalizar a meta "${goal.title}"? Ela vai para Metas concluídas e não recebe mais valores. O que você já guardou continua registrado.`)) finishGoal(goal, true);
+  }));
+  document.querySelectorAll('[data-reopen-goal]').forEach(button => button.addEventListener('click', () => {
+    const goal = state.data.goals.find(item => String(item.id) === button.dataset.reopenGoal);
+    if (goal) finishGoal(goal, false);
+  }));
   document.querySelectorAll('[data-deposit-goal]').forEach(button=>button.addEventListener('click',()=>{
     const goal=state.data.goals.find(item=>String(item.id)===button.dataset.depositGoal);
     if(goal)depositModal(goal)
@@ -2007,6 +2043,15 @@ function plannedModal(item = null) {
       notify(error.message);
     }
   });
+}
+async function finishGoal(goal, done) {
+  try {
+    await api(`/api/goals/${goal.id}/finish`, { method: 'POST', body: JSON.stringify({ done }) });
+    await refresh();
+    notify(done ? 'Meta finalizada. Parabéns pela conquista!' : 'Meta reaberta.');
+  } catch (error) {
+    notify(error.message);
+  }
 }
 async function depositGoal(goal, amount) {
   await api(`/api/goals/${goal.id}/deposit`, {

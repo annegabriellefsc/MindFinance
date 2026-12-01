@@ -823,6 +823,8 @@ td.muted {
 }
 .goal-buttons {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 6px;
 }
 #deposit-form .field-help {
@@ -3335,4 +3337,11 @@ html[data-theme="light"] .landing-header,html[data-theme="light"] .auth-header {
   .table-wrap .category-badge {
     display: none;
   }
+}
+.goals-finished-title {
+  margin: 28px 0 14px;
+  font: 700 17px Manrope, sans-serif;
+}
+.goal-finished {
+  opacity: .75;
 }
