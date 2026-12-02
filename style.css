@@ -3351,3 +3351,35 @@ html[data-theme="light"] .landing-header,html[data-theme="light"] .auth-header {
 .goal-finished {
   opacity: .75;
 }
+body.is-busy,
+body.is-busy button {
+  cursor: progress;
+}
+button.is-loading {
+  position: relative;
+  color: transparent !important;
+  pointer-events: none;
+}
+button.is-loading::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 15px;
+  height: 15px;
+  margin: auto;
+  border: 2px solid rgba(255,255,255,.35);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: girar .7s linear infinite;
+}
+button.ghost.is-loading::after,
+button.secondary.is-loading::after,
+.text-button.is-loading::after {
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  border-top-color: var(--accent);
+}
+@keyframes girar {
+  to {
+    transform: rotate(360deg);
+  }
+}

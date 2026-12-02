@@ -151,19 +151,30 @@ const datePt = (date) => date
   })
   : '—';
 
-const clickLock = { pending: 0, until: 0 };
+const clickLock = { pending: 0, until: 0, button: null, timer: null };
 function isClickLocked() {
   return clickLock.pending > 0 || Date.now() < clickLock.until;
 }
+function showLoading(on) {
+  document.body.classList.toggle('is-busy', on);
+  clickLock.button?.classList.toggle('is-loading', on);
+  if (!on) clickLock.button = null;
+}
 function unlockClicks() {
   clickLock.until = 0;
+  clearTimeout(clickLock.timer);
+  showLoading(false);
 }
 ['click', 'submit'].forEach(type => document.addEventListener(type, event => {
   if (type === 'click' && !event.target.closest('button')) return;
   if (isClickLocked()) {
     event.preventDefault();
     event.stopImmediatePropagation();
+    return;
   }
+  clickLock.button = type === 'submit'
+    ? event.submitter || event.target.querySelector('button:not([type="button"])')
+    : event.target.closest('button');
 }, true));
 
 async function api(path, options = {}) {
@@ -171,7 +182,10 @@ async function api(path, options = {}) {
     throw new Error('O login precisa do servidor. Abra o arquivo iniciar.bat e acesse http://127.0.0.1:8000.');
   }
   const writes = Boolean(options.method) && options.method !== 'GET';
-  if (writes) clickLock.pending += 1;
+  if (writes) {
+    clickLock.pending += 1;
+    showLoading(true);
+  }
 
   let response;
   try {
@@ -180,7 +194,10 @@ async function api(path, options = {}) {
       ...options
     });
   } catch {
-    if (writes) clickLock.pending -= 1;
+    if (writes) {
+      clickLock.pending -= 1;
+      unlockClicks();
+    }
     throw new Error('Não foi possível conectar ao servidor. Inicie o MindFinance pelo arquivo iniciar.bat e abra http://127.0.0.1:8000.');
   }
 
@@ -188,6 +205,8 @@ async function api(path, options = {}) {
   if (writes) {
     clickLock.pending -= 1;
     clickLock.until = response.ok ? Date.now() + 1500 : 0;
+    if (response.ok) clickLock.timer = setTimeout(unlockClicks, 1500);
+    else unlockClicks();
   }
   if (!response.ok) {
     const message = body.error || (response.status === 404
