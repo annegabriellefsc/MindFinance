@@ -151,10 +151,27 @@ const datePt = (date) => date
   })
   : '—';
 
+const clickLock = { pending: 0, until: 0 };
+function isClickLocked() {
+  return clickLock.pending > 0 || Date.now() < clickLock.until;
+}
+function unlockClicks() {
+  clickLock.until = 0;
+}
+['click', 'submit'].forEach(type => document.addEventListener(type, event => {
+  if (type === 'click' && !event.target.closest('button')) return;
+  if (isClickLocked()) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+}, true));
+
 async function api(path, options = {}) {
   if (location.protocol === 'file:') {
     throw new Error('O login precisa do servidor. Abra o arquivo iniciar.bat e acesse http://127.0.0.1:8000.');
   }
+  const writes = Boolean(options.method) && options.method !== 'GET';
+  if (writes) clickLock.pending += 1;
 
   let response;
   try {
@@ -163,10 +180,15 @@ async function api(path, options = {}) {
       ...options
     });
   } catch {
+    if (writes) clickLock.pending -= 1;
     throw new Error('Não foi possível conectar ao servidor. Inicie o MindFinance pelo arquivo iniciar.bat e abra http://127.0.0.1:8000.');
   }
 
   const body = await response.json().catch(() => ({}));
+  if (writes) {
+    clickLock.pending -= 1;
+    clickLock.until = response.ok ? Date.now() + 1500 : 0;
+  }
   if (!response.ok) {
     const message = body.error || (response.status === 404
       ? 'Abra o MindFinance em http://127.0.0.1:8000 usando iniciar.bat.'
@@ -467,6 +489,7 @@ function setupLandingInteractions() {
 }
 
 function authPage(mode = 'welcome') {
+  unlockClicks();
   if (state.assistantUseAccount) {
     state.assistantMessages = [];
     state.assistantOpen = false;
@@ -636,6 +659,7 @@ function authPage(mode = 'welcome') {
 }
 
 function codePage(email, password, message) {
+  unlockClicks();
   app.innerHTML = `
     <main class="auth-page">
       <header class="site-header auth-header">
@@ -725,6 +749,7 @@ function codePage(email, password, message) {
 }
 
 function forgotPage(initialEmail = '') {
+  unlockClicks();
   app.innerHTML = `
     <main class="auth-page">
       <header class="site-header auth-header">
@@ -957,6 +982,7 @@ function assistantMessageMarkup({ role, text, draft, draftStatus }, index) {
 }
 
 function renderAssistantMessages() {
+  unlockClicks();
   const container = document.querySelector('#assistant-messages');
   if (!container) return;
   container.innerHTML = state.assistantMessages.map(assistantMessageMarkup).join('');
@@ -1835,6 +1861,7 @@ function profilePage() {
     </section>`;
 }
 function render() {
+  unlockClicks();
   if(!state.user) {
     authPage('welcome');
     return
