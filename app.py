@@ -565,7 +565,7 @@ INCOME_WORDS = ("receita", "recebi", "ganhei", "renda", "salario", "freelance", 
 
 def assistant_action(question):
     text = normalized_text(question)
-    if not mentions(text, *ACTION_WORDS) or mentions(text, *QUESTION_WORDS):
+    if not mentions(text, *ACTION_WORDS) or mentions(text, *QUESTION_WORDS) or question.strip().endswith("?"):
         return None
     if mentions(text, "meta", "metas", "objetivo", "objetivos", "guardei", "guarda", "guarde", "depositei", "deposita", "deposite"):
         if mentions(text, "cria", "crie", "nova", "altera", "altere", "muda", "mude", "apaga", "apague"):
@@ -852,6 +852,54 @@ def draft_message(draft):
     when = f"de {names[day]} ({day.strftime('%d/%m/%Y')})" if day in names else f"de {day.strftime('%d/%m/%Y')}"
     return (f"Vou registrar {kind} de {format_brl(draft['amount'])} na categoria {draft['category']}, "
             f"com data {when}. Confirma?")
+
+
+def history_answer(question, user, transactions):
+    text = normalized_text(question)
+    today = brazil_today()
+    month = today.strftime("%Y-%m")
+    previous = (today.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+    this_month = [item for item in transactions if item["happened_on"].startswith(month)]
+
+    def total(kind, items):
+        return sum(float(item["amount"]) for item in items if item["kind"] == kind)
+
+    if mentions(text, "ultimos lancamentos", "ultimas despesas", "ultimos gastos", "ultimas compras", "lancamentos recentes"):
+        if not transactions:
+            return "Você ainda não tem lançamentos."
+        lines = ["Seus últimos lançamentos:"]
+        for item in transactions[:5]:
+            sign = "+" if item["kind"] == "income" else "−"
+            day = date.fromisoformat(item["happened_on"]).strftime("%d/%m")
+            lines.append(f"• {item['title']} ({item['category']}): {sign} {format_brl(item['amount'])}, em {day}")
+        return "\n".join(lines)
+    if mentions(text, "mes passado", "mes anterior", "ultimo mes"):
+        now = total("expense", this_month)
+        before = total("expense", [item for item in transactions if item["happened_on"].startswith(previous)])
+        if not before:
+            return f"Não há despesas no mês passado para comparar. Neste mês você gastou {format_brl(now)}."
+        if abs(now - before) < 0.005:
+            return f"Você gastou o mesmo que no mês passado: {format_brl(now)}."
+        word = "mais" if now > before else "menos"
+        return (f"Neste mês você gastou {format_brl(now)}, {format_brl(abs(now - before))} a {word} "
+                f"que no mês passado ({format_brl(before)}).")
+    if mentions(text, "maior gasto", "maior despesa", "gasto mais alto", "despesa mais alta", "maior compra"):
+        expenses = [item for item in this_month if item["kind"] == "expense"]
+        if not expenses:
+            return "Você ainda não tem despesas neste mês."
+        top = max(expenses, key=lambda item: float(item["amount"]))
+        day = date.fromisoformat(top["happened_on"]).strftime("%d/%m")
+        return f"Seu maior gasto deste mês foi “{top['title']}” ({top['category']}): {format_brl(top['amount'])}, em {day}."
+    if mentions(text, "por dia", "diario", "diaria", "posso gastar"):
+        has_salary = any(item["category"] == "Salário" for item in this_month if item["kind"] == "income")
+        balance = total("income", this_month) + (0 if has_salary else float(user["salary"] or 0)) - total("expense", this_month)
+        days_left = calendar.monthrange(today.year, today.month)[1] - today.day + 1
+        if balance <= 0:
+            state = f"negativo em {format_brl(-balance)}" if balance < 0 else "zerado"
+            return f"Seu saldo deste mês está {state}. O ideal é evitar novos gastos até entrar mais dinheiro."
+        return (f"Seu saldo deste mês é {format_brl(balance)}. Faltam {days_left} dias para o mês acabar, contando hoje, "
+                f"então dá para gastar cerca de {format_brl(balance / days_left)} por dia.")
+    return None
 
 
 def personal_assistant_answer(question, user, transactions, goals):
@@ -1588,7 +1636,12 @@ class Handler(BaseHTTPRequestHandler):
                 "SELECT title, target, saved, due_on FROM goals WHERE user_id=? AND done=0 ORDER BY id DESC",
                 (uid,),
             ).fetchall()
-        answer = personal_assistant_answer(question, user, transactions, goals)
+            history = db.execute(
+                "SELECT title, category, kind, amount, happened_on FROM transactions WHERE user_id=? "
+                "ORDER BY happened_on DESC, id DESC",
+                (uid,),
+            ).fetchall()
+        answer = history_answer(question, user, history) or personal_assistant_answer(question, user, transactions, goals)
         return self.send_json({"answer": answer})
 
     def handle_patch(self):

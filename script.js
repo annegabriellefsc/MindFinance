@@ -886,14 +886,14 @@ function assistantWidget(isLoggedIn = Boolean(state.user)) {
   const isDemo = isLoggedIn && state.user.email === 'demo@mindfinance.app';
   const firstName = isDemo ? 'visitante' : (isLoggedIn ? state.user.name.split(' ')[0] : '');
   const welcomeMessage = isLoggedIn
-    ? `Oi, ${esc(firstName)}! Eu sou a Mindi. Posso explicar como usar o site, conferir seus lançamentos e metas e registrar despesas ou receitas para você. Experimente: “gastei 30 reais de uber”.`
+    ? `Oi, ${esc(firstName)}! Eu sou a Mindi. Posso explicar como usar o site, conferir seus lançamentos, metas e contas a pagar, comparar com o mês passado e registrar ou excluir lançamentos para você. Experimente: “gastei 30 reais de uber”.`
     : 'Oi! Eu sou a Mindi. Posso explicar como usar o MindFinance e responder dúvidas gerais sobre orçamento, gastos e metas. Para analisar seus dados pessoais, entre na sua conta.';
   const suggestions = isLoggedIn
     ? [
       'Registra uma despesa de 50 reais no mercado',
-      'Como edito um lançamento?',
-      'Como altero uma meta?',
-      'Onde mudo o tema?'
+      'Gastei mais que no mês passado?',
+      'Quanto posso gastar por dia?',
+      'O que tenho pra pagar?'
     ]
     : [
       'Como funciona o MindFinance?',
