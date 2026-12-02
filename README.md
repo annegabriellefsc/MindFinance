@@ -7,12 +7,13 @@ Site publicado: https://mind-finance-gold.vercel.app
 ## Funcionalidades
 
 - Cadastro com confirmação por e-mail e opção de recuperar a senha
-- Registro de renda, despesas e receitas extras
+- Registro de renda, despesas e receitas extras, com opção de editar e excluir
 - Despesas previstas e despesas fixas com lembrete por e-mail um dia antes e no dia do vencimento
+- Contas sem valor definido, como a fatura do cartão, para preencher quando a fatura fechar
 - Gastos por categoria com filtro por período
-- Metas com acompanhamento do progresso
+- Metas com valor guardado que sai do saldo, opção de retirar um valor e de finalizar a meta
 - Tema claro ou escuro e escolha de cor
-- Mindi, assistente que tira dúvidas e ajuda a registrar lançamentos
+- Mindi, assistente que tira dúvidas e, sempre com confirmação, registra e exclui lançamentos, guarda dinheiro nas metas e cadastra ou encerra despesas previstas
 
 ## Tecnologias
 
