@@ -303,6 +303,7 @@ function landingPage() {
         <nav class="landing-links" aria-label="Seções da página">
           <a href="#recursos">Recursos</a>
           <a href="#mindi">Mindi</a>
+          <a href="#mercado">Mercado</a>
           <a href="#personalizar">Personalize</a>
         </nav>
         <div class="landing-actions">
@@ -344,7 +345,7 @@ function landingPage() {
       </section>
 
       <div class="landing-proof-row" data-reveal>
-        <span>Planejamento mensal</span><i></i><span>Gastos por categoria</span><i></i><span>Metas no seu ritmo</span>
+        <span>Planejamento mensal</span><i></i><span>Gastos por categoria</span><i></i><span>Metas no seu ritmo</span><i></i><span>Mercado na sua conta</span>
       </div>
 
       <section class="landing-section resource-section" id="recursos">
@@ -398,6 +399,30 @@ function landingPage() {
             <div class="mindi-chat-answer compact"><p>Abra Metas no menu e escolha Editar no cartão do seu objetivo.</p></div>
           </div>
           <div class="mindi-chat-input"><span>Pergunte algo para a Mindi…</span><b>↑</b></div>
+        </div>
+      </section>
+
+      <section class="landing-section mindi-section market-section" id="mercado">
+        <div class="mindi-copy" data-reveal>
+          <span class="eyebrow"><i></i> NOVIDADE PARA QUEM TEM CONTA</span>
+          <h2>Acompanhe o <span>mercado.</span></h2>
+          <p>Ao criar sua conta, você tem acesso à aba Mercado: cotações, juros, inflação e notícias de economia, atualizadas enquanto você usa o site.</p>
+          <ul class="mindi-benefits">
+            <li><span>✓</span> Dólar, euro e bitcoin em tempo real.</li>
+            <li><span>✓</span> Selic, CDI e inflação direto do Banco Central.</li>
+            <li><span>✓</span> Quanto rendem R$ 1.000 no CDI e na poupança, e as últimas notícias.</li>
+          </ul>
+          <button class="text-button landing-text-link" id="market-create" type="button">Criar minha conta <span>→</span></button>
+        </div>
+        <div class="mindi-preview market-preview" data-reveal>
+          <div class="mindi-preview-head"><span class="stat-glyph">↗</span><span><strong>Mercado</strong><small>Disponível na sua conta</small></span></div>
+          <div class="market-preview-list">
+            <div class="market-row"><span>Dólar</span><strong>R$ 5,60 <em class="positive">▲ 0,30%</em></strong></div>
+            <div class="market-row"><span>Euro</span><strong>R$ 6,05 <em class="negative">▼ 0,10%</em></strong></div>
+            <div class="market-row"><span>Selic</span><strong>13,75% ao ano</strong></div>
+            <div class="market-row"><span>Últimas notícias</span><strong>g1 e InfoMoney</strong></div>
+            <small class="market-example">Exemplo com valores ilustrativos</small>
+          </div>
         </div>
       </section>
 
@@ -592,6 +617,11 @@ function authPage(mode = 'welcome') {
                 <input id="password" type="password" name="password" placeholder="${passwordPlaceholder}" autocomplete="${passwordAutocomplete}" required>
                 ${isRegister ? '' : '<button class="text-button forgot-link" id="forgot-password" type="button">Esqueci minha senha</button>'}
               </div>
+              ${isRegister ? `
+              <div class="field">
+                <label for="password-confirm">Confirme a senha</label>
+                <input id="password-confirm" type="password" placeholder="Digite a senha de novo" autocomplete="new-password" required>
+              </div>` : ''}
               <div class="auth-error" id="auth-error"></div>
               <button class="button full" type="submit">${submitLabel} <span>→</span></button>
             </form>
@@ -627,6 +657,7 @@ function authPage(mode = 'welcome') {
   document.querySelector('#hero-create')?.addEventListener('click', () => authPage('register'));
   document.querySelector('#demo-footer')?.addEventListener('click', demoLogin);
   document.querySelector('#mindi-demo')?.addEventListener('click', demoLogin);
+  document.querySelector('#market-create')?.addEventListener('click', () => authPage('register'));
   document.querySelector('#footer-create')?.addEventListener('click', () => authPage('register'));
   document.querySelector('#go-back')?.addEventListener('click', () => authPage('welcome'));
   document.querySelector('#auth-switch')?.addEventListener('click', () => {
@@ -647,6 +678,10 @@ function authPage(mode = 'welcome') {
     const userData = Object.fromEntries(formData.entries());
 
     errorMessage.textContent = '';
+    if (isRegister && userData.password !== document.querySelector('#password-confirm').value) {
+      errorMessage.textContent = 'As senhas não são iguais. Digite a mesma senha nos dois campos.';
+      return;
+    }
     submitButton.disabled = true;
 
     if (isRegister) {
@@ -808,6 +843,10 @@ function forgotPage(initialEmail = '') {
               <label for="forgot-password-new">Nova senha</label>
               <input id="forgot-password-new" type="password" placeholder="Pelo menos 6 caracteres" autocomplete="new-password">
             </div>
+            <div class="field">
+              <label for="forgot-password-confirm">Confirme a nova senha</label>
+              <input id="forgot-password-confirm" type="password" placeholder="Digite a nova senha de novo" autocomplete="new-password">
+            </div>
             <button class="button full" type="submit">Salvar nova senha e entrar <span>→</span></button>
             <p class="auth-swap">Não recebeu? <button class="text-button" id="forgot-resend" type="button">Enviar outro código</button></p>
           </form>
@@ -870,6 +909,10 @@ function forgotPage(initialEmail = '') {
       errorMessage.textContent = 'A nova senha precisa ter pelo menos 6 caracteres.';
       return;
     }
+    if (passwordInput.value !== document.querySelector('#forgot-password-confirm').value) {
+      errorMessage.textContent = 'As senhas não são iguais. Digite a mesma senha nos dois campos.';
+      return;
+    }
     const submit = resetForm.querySelector('[type="submit"]');
     submit.disabled = true;
     try {
@@ -910,6 +953,7 @@ function nav() {
     ['planned', 'Despesas previstas', '<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>'],
     ['spending', 'Meus gastos', '<path d="M4 19V5M4 19h17"/><path d="m7 15 4-4 3 2 6-7"/><path d="M17 6h3v3"/>'],
     ['goals', 'Metas', '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1"/>'],
+    ['market', 'Mercado', '<path d="M3.5 19.5h17"/><path d="m5 15 4.5-5 3.5 3 6-7"/><path d="M16 6h3v3"/>'],
     ['profile', 'Perfil', '<circle cx="12" cy="8" r="3.5"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/>']
   ];
 
@@ -1164,6 +1208,7 @@ function shell(content) {
     overview: 'Visão geral',
     transactions: 'Lançamentos',
     planned: 'Despesas previstas',
+    market: 'Mercado',
     spending: 'Meus gastos',
     goals: 'Metas',
     profile: 'Perfil'
@@ -1685,6 +1730,66 @@ function plannedPage() {
       <div class="table-wrap"><table><thead><tr><th>Descrição</th><th>Categoria</th><th>Vencimento</th><th style="text-align:right">Valor</th><th class="table-action">Ações</th></tr></thead><tbody>${plannedRows}</tbody></table></div>
     </article>`;
 }
+const percentText = value => `${Number(value).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;
+function timeAgo(isoDate) {
+  const minutes = Math.max(0, Math.round((Date.now() - new Date(isoDate)) / 60000));
+  if (minutes < 60) return `há ${minutes} min`;
+  if (minutes < 1440) return `há ${Math.round(minutes / 60)} h`;
+  return datePt(localDate(new Date(isoDate)));
+}
+function marketContent() {
+  const market = state.market;
+  if (!market) {
+    return `<div class="table-empty">${state.marketError ? 'Não foi possível carregar os dados agora. Tentando de novo em instantes…' : 'Carregando cotações e notícias…'}</div>`;
+  }
+  const quotes = (market.quotes || []).map(quote => {
+    const up = quote.change >= 0;
+    return `<article class="card stat"><div class="stat-label"><span class="stat-glyph">${quote.code === 'BTC' ? '₿' : quote.code === 'EUR' ? '€' : '$'}</span>${esc(quote.name)}</div><div class="stat-value">${money(quote.value)}</div><div class="stat-note ${up ? 'positive' : 'negative'}">${up ? '▲' : '▼'} ${percentText(Math.abs(quote.change))} hoje</div><small class="market-range">Mín. ${money(quote.low)} · Máx. ${money(quote.high)}</small></article>`;
+  }).join('') || '<p class="muted">Cotações indisponíveis no momento.</p>';
+  const indicators = (market.indicators || []).map(item => `<article class="card stat"><div class="stat-label"><span class="stat-glyph">%</span>${esc(item.name)}</div><div class="stat-value">${percentText(item.value)}</div><div class="stat-note">${esc(item.unit.replace('% ', ''))}</div><small class="market-range">${esc(item.about)}</small></article>`).join('') || '<p class="muted">Indicadores indisponíveis no momento.</p>';
+  const find = name => (market.indicators || []).find(item => item.name.startsWith(name));
+  const cdi = find('CDI'), selic = find('Selic'), ipca = find('Inflação');
+  let simulator = '';
+  if (cdi && selic && ipca) {
+    const savingsRate = selic.value > 8.5 ? (Math.pow(1.005, 12) - 1) * 100 : selic.value * 0.7;
+    const rows = [['No CDI (CDB, Tesouro Selic)', cdi.value], ['Na poupança', savingsRate], ['A inflação leva', ipca.value]]
+      .map(([label, rate]) => `<div class="market-row"><span>${label}</span><strong>${money(1000 * rate / 100)}</strong></div>`).join('');
+    simulator = `<article class="card page-panel market-card"><div class="card-head"><div><h2>Quanto rendem R$ 1.000 em 1 ano</h2><p>Valores aproximados, sem descontar impostos.</p></div></div>${rows}<p class="field-help">Com o CDI em ${percentText(cdi.value)} e a inflação em ${percentText(ipca.value)}, o ganho real fica em torno de ${percentText(cdi.value - ipca.value)} ao ano.</p></article>`;
+  }
+  const news = (market.news || []).map(item => `<li><a href="${esc(item.link)}" target="_blank" rel="noopener noreferrer">${esc(item.title)}</a><span>${esc(item.source)} · ${timeAgo(item.published)}</span></li>`).join('');
+  const updated = new Date(market.updated_at).toLocaleTimeString('pt-BR');
+  return `
+    <p class="market-live"><span class="live-dot"></span>Ao vivo · atualizado às ${updated}${state.marketError ? ' · sem conexão, mostrando os últimos dados' : ''}</p>
+    <h2 class="market-title">Cotações</h2>
+    <section class="stats market-stats">${quotes}</section>
+    <h2 class="market-title">Indicadores do Banco Central</h2>
+    <section class="stats market-stats">${indicators}</section>
+    ${simulator}
+    <article class="card page-panel market-card"><div class="card-head"><div><h2>Notícias de economia</h2><p>Últimas manchetes do g1 e da InfoMoney</p></div></div><ul class="market-news">${news || '<li class="muted">Notícias indisponíveis no momento.</li>'}</ul></article>
+    <p class="field-help">Fontes: AwesomeAPI (cotações), Banco Central do Brasil (indicadores), g1 e InfoMoney (notícias). Informação educativa, não é recomendação de investimento.</p>`;
+}
+function marketPage() {
+  if (!state.market) loadMarket();
+  return `
+    <div class="heading-row">
+      <div>
+        <div class="eyebrow">Economia em tempo real</div>
+        <h1>Mercado</h1>
+        <p>Cotações, juros, inflação e notícias. Atualiza sozinho a cada 30 segundos.</p>
+      </div>
+    </div>
+    <div id="market-content">${marketContent()}</div>`;
+}
+async function loadMarket() {
+  try {
+    state.market = await api('/api/market');
+    state.marketError = false;
+  } catch {
+    state.marketError = true;
+  }
+  const box = document.querySelector('#market-content');
+  if (box) box.innerHTML = marketContent();
+}
 function activeGoals() {
   return state.data.goals.filter(goal => !goal.done);
 }
@@ -1881,14 +1986,17 @@ function profilePage() {
       </p>
     </section>`;
 }
+let marketTimer = null;
 function render() {
   unlockClicks();
+  clearInterval(marketTimer);
+  if (state.user && state.page === 'market') marketTimer = setInterval(loadMarket, 30000);
   if(!state.user) {
     authPage('welcome');
     return
   }
   applyPrefs(state.user);
-  const content=state.page==='overview'?overview():state.page==='transactions'?transactionsPage():state.page==='spending'?spendingPage():state.page==='planned'?plannedPage():state.page==='goals'?goalsPage():profilePage();
+  const content=state.page==='overview'?overview():state.page==='transactions'?transactionsPage():state.page==='spending'?spendingPage():state.page==='planned'?plannedPage():state.page==='market'?marketPage():state.page==='goals'?goalsPage():profilePage();
   shell(content);
   if(state.page==='overview') {
     drawFlow();

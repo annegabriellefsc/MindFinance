@@ -6,6 +6,7 @@ import json
 import math
 import os
 import difflib
+import gzip
 import re
 import secrets
 import smtplib
@@ -14,11 +15,14 @@ import time
 import unicodedata
 from decimal import Decimal
 from email.message import EmailMessage
+from email.utils import parsedate_to_datetime
 from datetime import date, datetime, timedelta, timezone
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
+from urllib.request import Request, urlopen
+import xml.etree.ElementTree as ElementTree
 
 import mysql.connector
 from mysql.connector import IntegrityError
@@ -1148,6 +1152,90 @@ def reminder_loop():
         time.sleep(3600)
 
 
+MARKET_CACHE = {}
+NEWS_FEEDS = [("g1", "https://g1.globo.com/rss/g1/economia/"), ("InfoMoney", "https://www.infomoney.com.br/feed/")]
+INDICATORS = [("Selic", 432, "% ao ano", "Taxa básica de juros do país, definida pelo Banco Central."),
+              ("CDI", 4389, "% ao ano", "Referência para a renda fixa (CDB, Tesouro Selic, fundos DI)."),
+              ("Inflação (IPCA)", 13522, "% em 12 meses", "Quanto os preços subiram no último ano.")]
+
+
+def fetch_url(url):
+    with urlopen(Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; MindFinance)"}), timeout=8) as response:
+        raw = response.read(2_000_000)
+    return gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw
+
+
+def cached(key, seconds, loader):
+    saved = MARKET_CACHE.get(key)
+    if saved and time.time() - saved[0] < seconds:
+        return saved[1]
+    try:
+        value = loader()
+    except Exception as error:
+        print(f"Não foi possível atualizar {key}: {error}")
+        return saved[1] if saved else None
+    MARKET_CACHE[key] = (time.time(), value)
+    return value
+
+
+def load_quotes():
+    data = json.loads(fetch_url("https://economia.awesomeapi.com.br/json/last/USD-BRL,EUR-BRL,BTC-BRL"))
+    names = {"USD": "Dólar", "EUR": "Euro", "BTC": "Bitcoin"}
+    return [{"code": item["code"], "name": names[item["code"]], "value": float(item["bid"]),
+             "change": float(item["pctChange"]), "high": float(item["high"]), "low": float(item["low"]),
+             "updated": item["create_date"]} for item in data.values() if item["code"] in names]
+
+
+def load_indicators():
+    result = []
+    for name, series, unit, about in INDICATORS:
+        last = json.loads(fetch_url(f"https://api.bcb.gov.br/dados/serie/bcdata.sgs.{series}/dados/ultimos/1?formato=json"))[-1]
+        result.append({"name": name, "value": float(last["valor"]), "unit": unit, "date": last["data"], "about": about})
+    return result
+
+
+def load_news():
+    news = []
+    for source, url in NEWS_FEEDS:
+        try:
+            items = ElementTree.fromstring(fetch_url(url)).findall("./channel/item")
+        except Exception as error:
+            print(f"Não foi possível ler as notícias de {source}: {error}")
+            continue
+        for item in items[:15]:
+            title, link = (item.findtext("title") or "").strip(), (item.findtext("link") or "").strip()
+            try:
+                published = parsedate_to_datetime(item.findtext("pubDate")).astimezone(timezone.utc)
+            except (TypeError, ValueError):
+                continue
+            if title and link.startswith("https://"):
+                news.append({"title": title[:200], "link": link, "source": source, "published": published.isoformat()})
+    if not news:
+        raise ValueError("nenhuma notícia encontrada")
+    return sorted(news, key=lambda item: item["published"], reverse=True)[:10]
+
+
+def market_data():
+    return {"quotes": cached("cotações", 30, load_quotes), "indicators": cached("indicadores", 3600, load_indicators),
+            "news": cached("notícias", 600, load_news), "updated_at": datetime.now(timezone.utc).isoformat()}
+
+
+def market_answer(question):
+    text = normalized_text(question)
+    data = market_data()
+    for quote in data["quotes"] or []:
+        if mentions(text, quote["name"], quote["code"]):
+            trend = "subindo" if quote["change"] > 0 else "caindo" if quote["change"] < 0 else "estável"
+            change = f"{abs(quote['change']):.2f}".replace(".", ",")
+            return (f"O {quote['name'].lower()} está em {format_brl(quote['value'])} agora, {trend} "
+                    f"{change}% hoje. Veja mais na aba Mercado.")
+    for item in data["indicators"] or []:
+        if mentions(text, item["name"].split()[0], *(("ipca", "inflacao") if "IPCA" in item["name"] else ())):
+            value = f"{item['value']:.2f}".replace(".", ",")
+            return f"{item['name']}: {value}{item['unit']}, segundo o Banco Central. {item['about']}"
+    return None
+
+
 def read_goal(data):
     title = str(data.get("title", "")).strip()[:100]
     target = read_amount(data.get("target"))
@@ -1294,6 +1382,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def handle_get(self):
         path = unquote(urlparse(self.path).path)
+        if path == "/api/market":
+            return self.send_json(market_data())
         if path == "/api/session":
             uid = self.user_id()
             if uid is None:
@@ -1548,6 +1638,11 @@ class Handler(BaseHTTPRequestHandler):
                 )})
             return self.send_json({"answer": delete_message(item), "draft": {"delete_transaction": {
                 "id": item["id"], "title": item["title"], "amount": float(item["amount"])}}})
+
+        if mentions(normalized_text(question), "dolar", "euro", "bitcoin", "selic", "cdi", "ipca", "inflacao", "cotacao"):
+            answer = market_answer(question)
+            if answer:
+                return self.send_json({"answer": answer})
 
         planned_kind = planned_intent(question)
         if planned_kind:
