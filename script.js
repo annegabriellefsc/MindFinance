@@ -1744,7 +1744,7 @@ function marketContent() {
   }
   const quotes = (market.quotes || []).map(quote => {
     const up = quote.change >= 0;
-    return `<article class="card stat"><div class="stat-label"><span class="stat-glyph">${quote.code === 'BTC' ? '₿' : quote.code === 'EUR' ? '€' : '$'}</span>${esc(quote.name)}</div><div class="stat-value">${money(quote.value)}</div><div class="stat-note ${up ? 'positive' : 'negative'}">${up ? '▲' : '▼'} ${percentText(Math.abs(quote.change))} hoje</div><small class="market-range">Mín. ${money(quote.low)} · Máx. ${money(quote.high)}</small></article>`;
+    return `<article class="card stat"><div class="stat-label"><span class="stat-glyph">${quote.code === 'BTC' ? '₿' : quote.code === 'EUR' ? '€' : '$'}</span>${esc(quote.name)}</div><div class="stat-value">${money(quote.value)}</div><div class="stat-note ${up ? 'positive' : 'negative'}">${up ? '▲' : '▼'} ${percentText(Math.abs(quote.change))} hoje</div>${quote.high ? `<small class="market-range">Mín. ${money(quote.low)} · Máx. ${money(quote.high)}</small>` : ''}</article>`;
   }).join('') || '<p class="muted">Cotações indisponíveis no momento.</p>';
   const indicators = (market.indicators || []).map(item => `<article class="card stat"><div class="stat-label"><span class="stat-glyph">%</span>${esc(item.name)}</div><div class="stat-value">${percentText(item.value)}</div><div class="stat-note">${esc(item.unit.replace('% ', ''))}</div><small class="market-range">${esc(item.about)}</small></article>`).join('') || '<p class="muted">Indicadores indisponíveis no momento.</p>';
   const find = name => (market.indicators || []).find(item => item.name.startsWith(name));
@@ -1766,7 +1766,7 @@ function marketContent() {
     <section class="stats market-stats">${indicators}</section>
     ${simulator}
     <article class="card page-panel market-card"><div class="card-head"><div><h2>Notícias de economia</h2><p>Últimas manchetes do g1 e da InfoMoney</p></div></div><ul class="market-news">${news || '<li class="muted">Notícias indisponíveis no momento.</li>'}</ul></article>
-    <p class="field-help">Fontes: AwesomeAPI (cotações), Banco Central do Brasil (indicadores), g1 e InfoMoney (notícias). Informação educativa, não é recomendação de investimento.</p>`;
+    <p class="field-help">Fontes: ${(market.quotes || []).some(quote => quote.source === 'Binance') ? 'Binance (cotações aproximadas: o dólar usa a moeda digital USDT, que acompanha o dólar)' : 'AwesomeAPI (cotações)'}, Banco Central do Brasil (indicadores), g1 e InfoMoney (notícias). Informação educativa, não é recomendação de investimento.</p>`;
 }
 function marketPage() {
   if (!state.market) loadMarket();
@@ -1775,7 +1775,7 @@ function marketPage() {
       <div>
         <div class="eyebrow">Economia em tempo real</div>
         <h1>Mercado</h1>
-        <p>Cotações, juros, inflação e notícias. Atualiza sozinho a cada 30 segundos.</p>
+        <p>Cotações, juros, inflação e notícias. Atualiza sozinho enquanto a aba está aberta.</p>
       </div>
     </div>
     <div id="market-content">${marketContent()}</div>`;

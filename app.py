@@ -1156,12 +1156,13 @@ MARKET_CACHE = {}
 MARKET_ERRORS = {}
 NEWS_FEEDS = [("g1", "https://g1.globo.com/rss/g1/economia/"), ("InfoMoney", "https://www.infomoney.com.br/feed/")]
 INDICATORS = [("Selic", 432, "% ao ano", "Taxa básica de juros do país, definida pelo Banco Central."),
-              ("CDI", 4389, "% ao ano", "Referência para a renda fixa (CDB, Tesouro Selic, fundos DI)."),
+              ("CDI", 12, "% ao ano", "Referência para a renda fixa (CDB, Tesouro Selic, fundos DI)."),
               ("Inflação (IPCA)", 13522, "% em 12 meses", "Quanto os preços subiram no último ano.")]
 
 
 def fetch_url(url):
-    with urlopen(Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; MindFinance)"}), timeout=8) as response:
+    headers = {"User-Agent": "Mozilla/5.0 (compatible; MindFinance)", "Cache-Control": "no-cache", "Pragma": "no-cache"}
+    with urlopen(Request(url, headers=headers), timeout=8) as response:
         raw = response.read(2_000_000)
     return gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw
 
@@ -1182,18 +1183,39 @@ def cached(key, seconds, loader):
 
 
 def load_quotes():
-    data = json.loads(fetch_url("https://economia.awesomeapi.com.br/json/last/USD-BRL,EUR-BRL,BTC-BRL"))
-    names = {"USD": "Dólar", "EUR": "Euro", "BTC": "Bitcoin"}
-    return [{"code": item["code"], "name": names[item["code"]], "value": float(item["bid"]),
-             "change": float(item["pctChange"]), "high": float(item["high"]), "low": float(item["low"]),
-             "updated": item["create_date"]} for item in data.values() if item["code"] in names]
+    try:
+        data = json.loads(fetch_url("https://economia.awesomeapi.com.br/json/last/USD-BRL,EUR-BRL,BTC-BRL"))
+        names = {"USD": "Dólar", "EUR": "Euro", "BTC": "Bitcoin"}
+        return [{"code": item["code"], "name": names[item["code"]], "value": float(item["bid"]),
+                 "change": float(item["pctChange"]), "high": float(item["high"]), "low": float(item["low"]),
+                 "source": "AwesomeAPI"} for item in data.values() if item["code"] in names]
+    except Exception as error:
+        MARKET_ERRORS["cotações (AwesomeAPI)"] = f"{type(error).__name__}: {error}"[:200]
+        return load_quotes_binance()
+
+
+def load_quotes_binance():
+    def ticker(symbol):
+        item = json.loads(fetch_url(f"https://api.binance.com/api/v3/ticker/24hr?symbol={symbol}"))
+        return float(item["lastPrice"]), float(item["priceChangePercent"]), float(item["highPrice"]), float(item["lowPrice"])
+    dollar, dollar_change, dollar_high, dollar_low = ticker("USDTBRL")
+    euro, euro_change, _, _ = ticker("EURUSDT")
+    bitcoin, bitcoin_change, bitcoin_high, bitcoin_low = ticker("BTCBRL")
+    euro_change_brl = ((1 + euro_change / 100) * (1 + dollar_change / 100) - 1) * 100
+    return [{"code": "USD", "name": "Dólar", "value": dollar, "change": dollar_change, "high": dollar_high, "low": dollar_low, "source": "Binance"},
+            {"code": "EUR", "name": "Euro", "value": euro * dollar, "change": euro_change_brl, "high": None, "low": None, "source": "Binance"},
+            {"code": "BTC", "name": "Bitcoin", "value": bitcoin, "change": bitcoin_change, "high": bitcoin_high, "low": bitcoin_low, "source": "Binance"}]
 
 
 def load_indicators():
     result = []
     for name, series, unit, about in INDICATORS:
-        last = json.loads(fetch_url(f"https://api.bcb.gov.br/dados/serie/bcdata.sgs.{series}/dados/ultimos/1?formato=json"))[-1]
-        result.append({"name": name, "value": float(last["valor"]), "unit": unit, "date": last["data"], "about": about})
+        url = f"https://api.bcb.gov.br/dados/serie/bcdata.sgs.{series}/dados/ultimos/1?formato=json&_={int(time.time())}"
+        last = json.loads(fetch_url(url))[-1]
+        value = float(last["valor"])
+        if name == "CDI":
+            value = ((1 + value / 100) ** 252 - 1) * 100
+        result.append({"name": name, "value": round(value, 2), "unit": unit, "date": last["data"], "about": about})
     return result
 
 
@@ -1219,7 +1241,7 @@ def load_news():
 
 
 def market_data():
-    return {"quotes": cached("cotações", 30, load_quotes), "indicators": cached("indicadores", 3600, load_indicators),
+    return {"quotes": cached("cotações", 60, load_quotes), "indicators": cached("indicadores", 3600, load_indicators),
             "news": cached("notícias", 600, load_news), "updated_at": datetime.now(timezone.utc).isoformat()}
 
 
