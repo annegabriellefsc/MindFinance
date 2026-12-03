@@ -604,7 +604,8 @@ LEADING_WORDS = {"me", "lembra", "lembre", "lembrete", "de", "da", "do", "das", 
                  "prevista", "pagar", "que", "eu", "preciso", "tenho", "vou", "e", "mindi", "por", "favor"}
 TRAILING_WORDS = {"de", "da", "do", "no", "na", "em", "que", "vence", "vencimento", "com", "valor", "todo", "todos",
                   "mes", "meses", "mensal", "fixa", "dia", "e", "reais", "real", "sem", "vai", "vencer", "para",
-                  "pra", "o", "a", "os", "as", "sempre", "amanha", "hoje", "mensalmente"}
+                  "pra", "o", "a", "os", "as", "sempre", "amanha", "hoje", "mensalmente", "depois", "antes",
+                  "ontem", "anteontem"}
 
 
 def planned_intent(question):
@@ -677,7 +678,6 @@ def delete_message(item):
 
 def parse_due(question):
     today = brazil_today()
-    text = normalized_text(question)
     match = DATE_PATTERN.search(question)
     if match and match.group(4):
         day = int(match.group(4))
@@ -687,19 +687,22 @@ def parse_due(question):
         return due if due >= today else next_month_due(due, day)
     found, kind = written_date(question)
     if kind is None:
-        if mentions(text, "amanha"):
-            return today + timedelta(days=1)
-        return today if mentions(text, "hoje") else None
+        return relative_day(question)
     if found and kind == "data" and found < today:
         found = date(found.year + 1, found.month, min(found.day, calendar.monthrange(found.year + 1, found.month)[1]))
     return found
 
 
-def planned_title(question):
+ENTRY_LEADING_WORDS = LEADING_WORDS | {"gastei", "paguei", "comprei", "recebi", "ganhei", "no", "na", "nos", "nas", "em",
+                                       "com", "pra", "para", "pelo", "pela", "receita", "reais", "real", "conto",
+                                       "ontem", "hoje", "amanha", "anteontem", "antes", "depois", "meu", "minha"}
+
+
+def planned_title(question, leading=LEADING_WORDS):
     text = DATE_PATTERN.sub(" ", question)
     text = re.sub(r"r\$\s*\d[\d.,]*|\b\d[\d.,]*\s*(?:reais|real|conto)?", " ", text, flags=re.IGNORECASE)
     words = re.findall(r"[\wÀ-ÿ]+", text)
-    while words and normalized_text(words[0]) in LEADING_WORDS:
+    while words and normalized_text(words[0]) in leading:
         words.pop(0)
     while words and normalized_text(words[-1]) in TRAILING_WORDS:
         words.pop()
@@ -789,13 +792,23 @@ def written_date(question):
         return None, "invalida"
 
 
+RELATIVE_DAYS = (("depois de amanha", 2), ("antes de ontem", -2), ("anteontem", -2),
+                 ("amanha", 1), ("ontem", -1), ("hoje", 0))
+
+
+def relative_day(question):
+    padded = f" {' '.join(re.findall(r'[a-z]+', normalized_text(question)))} "
+    for phrase, days in RELATIVE_DAYS:
+        if f" {phrase} " in padded:
+            return brazil_today() + timedelta(days=days)
+    return None
+
+
 def parse_date(question):
     today = brazil_today()
-    text = normalized_text(question)
-    if mentions(text, "anteontem"):
-        return today - timedelta(days=2)
-    if mentions(text, "ontem"):
-        return today - timedelta(days=1)
+    relative = relative_day(question)
+    if relative:
+        return relative
     found, kind = written_date(question)
     if kind is None:
         return today
@@ -835,11 +848,11 @@ def draft_transaction(question):
             category = "Extra"
         else:
             category = "Outros"
-        title = {"Salário": "Salário", "Extra": "Renda extra"}.get(category, "Receita")
+        title = planned_title(question, ENTRY_LEADING_WORDS) or {"Salário": "Salário", "Extra": "Renda extra"}.get(category, "Receita")
     else:
         kind = "expense"
         category = next((name for name, words in CATEGORY_ALIASES.items() if mentions(text, name, *words)), "Outros")
-        title = category if category != "Outros" else "Despesa"
+        title = planned_title(question, ENTRY_LEADING_WORDS) or (category if category != "Outros" else "Despesa")
     return {"title": title, "category": category, "kind": kind, "amount": amount,
             "happened_on": happened.isoformat(), "recurring": False}
 
@@ -847,8 +860,9 @@ def draft_transaction(question):
 def draft_message(draft):
     kind = "uma despesa" if draft["kind"] == "expense" else "uma receita"
     day = date.fromisoformat(draft["happened_on"])
-    names = {brazil_today(): "hoje", brazil_today() - timedelta(days=1): "ontem",
-             brazil_today() - timedelta(days=2): "anteontem"}
+    today = brazil_today()
+    names = {today: "hoje", today - timedelta(days=1): "ontem", today - timedelta(days=2): "anteontem",
+             today + timedelta(days=1): "amanhã", today + timedelta(days=2): "depois de amanhã"}
     when = f"de {names[day]} ({day.strftime('%d/%m/%Y')})" if day in names else f"de {day.strftime('%d/%m/%Y')}"
     return (f"Vou registrar {kind} de {format_brl(draft['amount'])} na categoria {draft['category']}, "
             f"com data {when}. Confirma?")
@@ -986,7 +1000,7 @@ def personal_assistant_answer(question, user, transactions, goals):
             starting_point = f", começando por {top_category[0].lower()}" if top_category else ""
             return f"Neste mês, as despesas registradas estão {format_brl(abs(balance))} acima das receitas. Confira os lançamentos e veja se há algum gasto que possa ser reduzido{starting_point}."
         if top_category:
-            return f"Uma forma simples de avançar é definir um limite para {top_category[0].lower()}, sua maior categoria ({format_brl(top_category[1])}), e conferir esse valor ao longo do mês. Seu saldo registrado está em {format_brl(balance)}."
+            return f"Uma forma simples de avançar é definir um limite para {top_category[0]}, sua maior categoria ({format_brl(top_category[1])}), e conferir esse valor ao longo do mês. Seu saldo registrado está em {format_brl(balance)}."
         return "Comece registrando seus gastos do dia a dia. Com esses dados, posso ajudar a encontrar uma categoria para acompanhar mais de perto."
 
     if mentions(text, "renda", "receita", "salario", "quanto recebo", "ganho"):

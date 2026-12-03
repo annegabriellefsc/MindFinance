@@ -165,8 +165,10 @@ function unlockClicks() {
   clearTimeout(clickLock.timer);
   showLoading(false);
 }
+const NAVIGATION_BUTTONS = '[data-page], #sidebar-toggle, .assistant-toggle, .assistant-close, .modal-close, .cancel-modal, [data-cancel-draft]';
 ['click', 'submit'].forEach(type => document.addEventListener(type, event => {
   if (type === 'click' && !event.target.closest('button')) return;
+  if (type === 'click' && event.target.closest(NAVIGATION_BUTTONS)) return;
   if (isClickLocked()) {
     event.preventDefault();
     event.stopImmediatePropagation();
