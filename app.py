@@ -1153,6 +1153,7 @@ def reminder_loop():
 
 
 MARKET_CACHE = {}
+MARKET_ERRORS = {}
 NEWS_FEEDS = [("g1", "https://g1.globo.com/rss/g1/economia/"), ("InfoMoney", "https://www.infomoney.com.br/feed/")]
 INDICATORS = [("Selic", 432, "% ao ano", "Taxa básica de juros do país, definida pelo Banco Central."),
               ("CDI", 4389, "% ao ano", "Referência para a renda fixa (CDB, Tesouro Selic, fundos DI)."),
@@ -1172,8 +1173,10 @@ def cached(key, seconds, loader):
     try:
         value = loader()
     except Exception as error:
+        MARKET_ERRORS[key] = f"{type(error).__name__}: {error}"[:200]
         print(f"Não foi possível atualizar {key}: {error}")
         return saved[1] if saved else None
+    MARKET_ERRORS.pop(key, None)
     MARKET_CACHE[key] = (time.time(), value)
     return value
 
@@ -1335,7 +1338,8 @@ class Handler(BaseHTTPRequestHandler):
         self.run_safely(self.handle_patch)
 
     def health(self):
-        report = {"vercel": ON_VERCEL, "variaveis_faltando": MISSING_SETTINGS, "banco": "não testado"}
+        report = {"vercel": ON_VERCEL, "variaveis_faltando": MISSING_SETTINGS, "banco": "não testado",
+                  "erros_mercado": MARKET_ERRORS}
         if not MISSING_SETTINGS:
             try:
                 ensure_db()
